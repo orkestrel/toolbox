@@ -83,7 +83,7 @@
 		"test:setup": "vitest run --config vite.config.ts --no-cache --reporter=dot --project setup"
 	},
 	"dependencies": {
-		"@orkestrel/agent": "^0.0.48",
+		"@orkestrel/agent": "^0.0.49",
 		"@orkestrel/contract": "^0.0.27",
 		"@orkestrel/database": "^0.0.29",
 		"@orkestrel/form": "^0.0.21",
