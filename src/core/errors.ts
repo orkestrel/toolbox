@@ -75,13 +75,11 @@ export class ToolboxError extends Error {
  */
 export function isToolboxError(value: unknown): value is ToolboxError {
 	return holds(() => {
-		if (
-			!(
-				value instanceof Error &&
-				INTRINSICS.prototype(value) !== Error.prototype &&
-				INTRINSICS.describe(value, Symbol.for('@orkestrel/toolbox.ToolboxError'))?.value === value
-			)
-		)
+		if (!(
+			value instanceof Error &&
+			INTRINSICS.prototype(value) !== Error.prototype &&
+			INTRINSICS.describe(value, Symbol.for('@orkestrel/toolbox.ToolboxError'))?.value === value
+		))
 			return false
 		const code = INTRINSICS.reflect.read(value, 'code')
 		const context = INTRINSICS.reflect.read(value, 'context')
