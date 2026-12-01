@@ -10,14 +10,14 @@ import { describe, expect, it } from 'vitest'
 // against the plain-Map tier.
 
 describe('MemoryDefinitionStore — DefinitionStoreInterface conformance', () => {
-	it('set→get round-trips the FULL definition (mixed columns, primary, indexes, and version)', async () => {
+	it('round-trips the full definition (mixed columns, primary, indexes, and version)', async () => {
 		const store = createMemoryDefinitionStore()
 		const definition = createTestDefinition()
 		await store.set(definition)
 		expect(await store.get('shop')).toEqual(definition)
 	})
 
-	it('set upserts by id — a second set for the SAME id replaces the first', async () => {
+	it('upserts by id so a second set for the same id replaces the first', async () => {
 		const store = createMemoryDefinitionStore()
 		await store.set(createTestDefinition())
 		const replacement: DatabaseDefinition = {
@@ -29,24 +29,24 @@ describe('MemoryDefinitionStore — DefinitionStoreInterface conformance', () =>
 		expect(await store.get('shop')).toEqual(replacement)
 	})
 
-	it('get of an absent id resolves undefined', async () => {
+	it('resolves undefined for an absent id', async () => {
 		const store = createMemoryDefinitionStore()
 		expect(await store.get('missing')).toBeUndefined()
 	})
 
-	it('delete removes a stored definition', async () => {
+	it('removes a stored definition on delete', async () => {
 		const store = createMemoryDefinitionStore()
 		await store.set(createTestDefinition())
 		await store.delete('shop')
 		expect(await store.get('shop')).toBeUndefined()
 	})
 
-	it('delete of an absent id is a silent no-op (does not throw)', async () => {
+	it('ignores delete for an absent id without throwing', async () => {
 		const store = createMemoryDefinitionStore()
 		await expect(store.delete('never-existed')).resolves.toBeUndefined()
 	})
 
-	it('a definition with no `primary` field round-trips WITHOUT gaining one', async () => {
+	it('round-trips a definition with no primary field without adding one', async () => {
 		const store = createMemoryDefinitionStore()
 		const definition: DatabaseDefinition = {
 			id: 'no-primary',

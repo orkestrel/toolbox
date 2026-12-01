@@ -2,9 +2,9 @@ import type { WorkflowDefinition, WorkflowResult } from '@orkestrel/workflow'
 import type { DatabaseErrorCode } from '@orkestrel/database'
 import type {
 	Include,
-	ModelInterface,
 	RelationErrorCode,
 	RelationManagerInterface,
+	RepositoryInterface,
 } from '@orkestrel/relation'
 import type { QueryInput } from '@orkestrel/database'
 import type { WorkspaceInterface, WorkspaceManagerInterface } from '@orkestrel/workspace'
@@ -410,12 +410,12 @@ export function resolveRelationManager(
  *
  * @param manager - The resolved {@link RelationManagerInterface}
  * @param name - The call's `model` field
- * @returns The model's {@link ModelInterface}
+ * @returns The model's {@link RepositoryInterface}
  */
 export function resolveRelationModel(
 	manager: RelationManagerInterface,
 	name: string,
-): ModelInterface {
+): RepositoryInterface {
 	if (!manager.has(name)) {
 		throw new ToolboxError(
 			'TOOL',
@@ -423,7 +423,7 @@ export function resolveRelationModel(
 			{ model: name, models: manager.names() },
 		)
 	}
-	return manager.model(name)
+	return manager.repository(name)
 }
 
 // === Database-tool operation leaves

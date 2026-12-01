@@ -24,40 +24,40 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 describe('promptToolShape — createPromptTool call args', () => {
 	const contract = createContract(promptToolShape)
 
-	it('Infer<typeof promptToolShape> stays structurally locked to { to: string, schema: JSONValue } — no hand-written call-args type exists for this factory (factories.ts createPromptTool reads `call.to` / `call.schema` off the inferred shape directly), so the lock pins the inferred shape itself against drift (the export-and-test-reusable-logic law in AGENTS)', () => {
+	it('locks Infer<typeof promptToolShape> structurally to { to: string, schema: JSONValue }', () => {
 		expectTypeOf<Infer<typeof promptToolShape>>().toEqualTypeOf<{
 			readonly to: string
 			readonly schema: JSONValue
 		}>()
 	})
 
-	it('is() accepts a valid to + schema call', () => {
+	it('accepts a valid to + schema call', () => {
 		expect(contract.is({ to: 'terminal-1', schema: { title: 'Form' } })).toBe(true)
 	})
 
-	it('is() rejects an empty to', () => {
+	it('rejects an empty to', () => {
 		expect(contract.is({ to: '', schema: { title: 'Form' } })).toBe(false)
 	})
 
-	it('is() rejects a missing schema', () => {
+	it('rejects a missing schema', () => {
 		expect(contract.is({ to: 'terminal-1' })).toBe(false)
 	})
 
-	it('is() rejects a wrong-typed to', () => {
+	it('rejects a wrong-typed to', () => {
 		expect(contract.is({ to: 42, schema: { title: 'Form' } })).toBe(false)
 	})
 
-	it('is() rejects a schema slot carrying a non-JSON value (a function) — guides/toolbox.md claims the schema slot carries the whole @orkestrel/form document as exact JSON', () => {
+	it('rejects a schema slot carrying a non-JSON value (a function)', () => {
 		expect(contract.is({ to: 'terminal-1', schema: () => undefined })).toBe(false)
 	})
 
-	it('generate() produces a value its own guard accepts (round-trip)', () => {
+	it('produces a value its own guard accepts in generate', () => {
 		const generated = contract.generate()
 		expect(contract.is(generated)).toBe(true)
 		expect(contract.parse(generated)).toEqual(generated)
 	})
 
-	it('the compiled JSON Schema requires to and schema', () => {
+	it('requires to and schema in the compiled JSON Schema', () => {
 		expect(contract.schema.type).toBe('object')
 		const properties = contract.schema.properties
 		expect(isRecord(properties) ? Object.keys(properties).sort() : []).toEqual(['schema', 'to'])
@@ -68,47 +68,47 @@ describe('promptToolShape — createPromptTool call args', () => {
 describe('answerToolShape — createAnswerTool call args', () => {
 	const contract = createContract(answerToolShape)
 
-	it('Infer<typeof answerToolShape> stays structurally locked to the pending/answer discriminated union — no hand-written call-args type exists for this factory (factories.ts createAnswerTool reads `call.id` / `call.values` off the inferred shape directly), so the lock pins the inferred shape itself against drift (the export-and-test-reusable-logic law in AGENTS)', () => {
+	it('locks Infer<typeof answerToolShape> structurally to the pending/answer discriminated union', () => {
 		expectTypeOf<Infer<typeof answerToolShape>>().toEqualTypeOf<
 			| { readonly operation: 'pending' }
 			| { readonly operation: 'answer'; readonly id: string; readonly values: JSONValue }
 		>()
 	})
 
-	it('is() accepts a valid pending arm', () => {
+	it('accepts a valid pending arm', () => {
 		expect(contract.is({ operation: 'pending' })).toBe(true)
 	})
 
-	it('is() accepts a valid answer arm', () => {
+	it('accepts a valid answer arm', () => {
 		expect(contract.is({ operation: 'answer', id: 'form-1', values: { name: 'x' } })).toBe(true)
 	})
 
-	it('is() rejects an unknown operation', () => {
+	it('rejects an unknown operation', () => {
 		expect(contract.is({ operation: 'reject' })).toBe(false)
 	})
 
-	it('is() rejects an answer arm missing id or values', () => {
+	it('rejects an answer arm missing id or values', () => {
 		expect(contract.is({ operation: 'answer', values: { name: 'x' } })).toBe(false)
 		expect(contract.is({ operation: 'answer', id: 'form-1' })).toBe(false)
 	})
 
-	it('is() rejects an answer arm with an empty id', () => {
+	it('rejects an answer arm with an empty id', () => {
 		expect(contract.is({ operation: 'answer', id: '', values: { name: 'x' } })).toBe(false)
 	})
 
-	it('is() rejects an answer arm whose values carries a non-JSON value (a function) — guides/toolbox.md claims values is a record as exact JSON', () => {
+	it('rejects an answer arm whose values carries a non-JSON value (a function)', () => {
 		expect(
 			contract.is({ operation: 'answer', id: 'form-1', values: { name: () => undefined } }),
 		).toBe(false)
 	})
 
-	it('generate() produces a value its own guard accepts (round-trip)', () => {
+	it('produces a value its own guard accepts in generate', () => {
 		const generated = contract.generate()
 		expect(contract.is(generated)).toBe(true)
 		expect(contract.parse(generated)).toEqual(generated)
 	})
 
-	it('the compiled JSON Schema is an anyOf union whose answer arm requires id and values', () => {
+	it('compiles a JSON Schema anyOf union whose answer arm requires id and values', () => {
 		const anyOf = contract.schema.anyOf
 		expect(Array.isArray(anyOf)).toBe(true)
 		const arms: readonly unknown[] = Array.isArray(anyOf) ? anyOf : []
@@ -132,35 +132,35 @@ describe('answerToolShape — createAnswerTool call args', () => {
 describe('agentToolShape — createAgentTool call args', () => {
 	const contract = createContract(agentToolShape)
 
-	it('Infer<typeof agentToolShape> stays structurally locked to the hand-written AgentToolArguments (types.ts) — a compile-time guard against silent two-copy drift (the export-and-test-reusable-logic law in AGENTS)', () => {
+	it('locks Infer<typeof agentToolShape> structurally to the hand-written AgentToolArguments', () => {
 		expectTypeOf<Infer<typeof agentToolShape>>().toEqualTypeOf<AgentToolArguments>()
 	})
 
-	it('is() accepts a task-only call and refuses a call carrying provider, tools, or system', () => {
+	it('accepts a task-only call and refuses a call carrying provider, tools, or system', () => {
 		expect(contract.is({ task: 'do the thing' })).toBe(true)
 		expect(contract.is({ task: 'do the thing', provider: 'openai' })).toBe(false)
 		expect(contract.is({ task: 'do the thing', tools: ['search'] })).toBe(false)
 		expect(contract.is({ task: 'do the thing', system: 'be terse' })).toBe(false)
 	})
 
-	it('is() rejects a missing or empty task', () => {
+	it('rejects a missing or empty task', () => {
 		expect(contract.is({})).toBe(false)
 		expect(contract.is({ task: '' })).toBe(false)
 	})
 
-	it('parse() returns the value unchanged for a valid call, undefined for an invalid one', () => {
+	it('returns the value unchanged for a valid call, undefined for an invalid one', () => {
 		const call = { task: 'x' }
 		expect(contract.parse(call)).toEqual(call)
 		expect(contract.parse({})).toBeUndefined()
 	})
 
-	it('generate() produces a value its own guard accepts (round-trip)', () => {
+	it('produces a value its own guard accepts in generate', () => {
 		const generated = contract.generate()
 		expect(contract.is(generated)).toBe(true)
 		expect(contract.parse(generated)).toEqual(generated)
 	})
 
-	it('the compiled JSON Schema declares task alone, required', () => {
+	it('declares task alone as required in the compiled JSON Schema', () => {
 		expect(contract.schema.type).toBe('object')
 		const properties = contract.schema.properties
 		expect(isRecord(properties) ? Object.keys(properties) : []).toEqual(['task'])
@@ -171,12 +171,12 @@ describe('agentToolShape — createAgentTool call args', () => {
 describe('workflowDraftShape — the lenient draft (ids/names optional at every level)', () => {
 	const contract = createContract(workflowDraftShape)
 
-	it('is() accepts an ids-omitted draft', () => {
+	it('accepts an ids-omitted draft', () => {
 		expect(contract.is({ phases: [{ tasks: [{ behavior: 'a' }] }] })).toBe(true)
 		expect(contract.is({ phases: [] })).toBe(true)
 	})
 
-	it('is() accepts a fully ids/names-provided draft', () => {
+	it('accepts a fully ids/names-provided draft', () => {
 		expect(
 			contract.is({
 				id: 'w',
@@ -186,18 +186,18 @@ describe('workflowDraftShape — the lenient draft (ids/names optional at every 
 		).toBe(true)
 	})
 
-	it('is() REJECTS an explicitly-empty id/name (present but blank, not omitted)', () => {
+	it('rejects an explicitly-empty id/name (present but blank, not omitted)', () => {
 		expect(contract.is({ id: '', phases: [] })).toBe(false)
 		expect(contract.is({ name: '', phases: [] })).toBe(false)
 		expect(contract.parse({ id: '', phases: [] })).toBeUndefined()
 	})
 
-	it('is() rejects missing phases or a non-array phases', () => {
+	it('rejects missing phases or a non-array phases', () => {
 		expect(contract.is({})).toBe(false)
 		expect(contract.is({ phases: 'nope' })).toBe(false)
 	})
 
-	it('is() rejects a task with an empty behavior, or a sub-1 concurrency', () => {
+	it('rejects a task with an empty behavior, or a sub-1 concurrency', () => {
 		expect(contract.is({ phases: [{ tasks: [{ behavior: '' }] }] })).toBe(false)
 		expect(contract.is({ phases: [{ tasks: [], concurrency: 0 }] })).toBe(false)
 	})
@@ -232,7 +232,7 @@ describe('workflowDraftShape — the lenient draft (ids/names optional at every 
 		expect(text).not.toContain('0 disables')
 	})
 
-	it('generate() round-trips through its own guard and parser', () => {
+	it('round-trips through its own guard and parser in generate', () => {
 		const generated = contract.generate()
 		expect(contract.is(generated)).toBe(true)
 		expect(contract.parse(generated)).toEqual(generated)
@@ -242,28 +242,28 @@ describe('workflowDraftShape — the lenient draft (ids/names optional at every 
 describe('workflowStepsShape — the advertised flat authoring surface', () => {
 	const contract = createContract(workflowStepsShape)
 
-	it('is() accepts a minimal steps list and a named one', () => {
+	it('accepts a minimal steps list and a named one', () => {
 		expect(contract.is({ steps: [{ name: 'compile' }] })).toBe(true)
 		expect(
 			contract.is({ name: 'release', steps: [{ name: 'compile' }, { name: 'publish' }] }),
 		).toBe(true)
 	})
 
-	it('is() accepts an empty steps array', () => {
+	it('accepts an empty steps array', () => {
 		expect(contract.is({ steps: [] })).toBe(true)
 	})
 
-	it('is() rejects a missing steps array or a step missing name', () => {
+	it('rejects a missing steps array or a step missing name', () => {
 		expect(contract.is({})).toBe(false)
 		expect(contract.is({ steps: [{}] })).toBe(false)
 		expect(contract.is({ steps: [{ name: '' }] })).toBe(false)
 	})
 
-	it('parse() returns undefined for malformed input', () => {
+	it('returns undefined for malformed input in parse', () => {
 		expect(contract.parse({ steps: [{}] })).toBeUndefined()
 	})
 
-	it('the compiled JSON Schema exposes only name (optional) and steps', () => {
+	it('exposes only name (optional) and steps in the compiled JSON Schema', () => {
 		const properties = contract.schema.properties
 		expect(isRecord(properties) ? Object.keys(properties).sort() : []).toEqual(['name', 'steps'])
 	})
@@ -272,7 +272,7 @@ describe('workflowStepsShape — the advertised flat authoring surface', () => {
 describe('workspaceToolShape — the operation-discriminated union', () => {
 	const contract = createContract(workspaceToolShape)
 
-	it('Infer<typeof workspaceToolShape> stays structurally locked to the hand-written WorkspaceOperation (types.ts) — a compile-time guard against silent two-copy drift (the export-and-test-reusable-logic law in AGENTS)', () => {
+	it('locks Infer<typeof workspaceToolShape> structurally to the hand-written WorkspaceOperation', () => {
 		expectTypeOf<Infer<typeof workspaceToolShape>>().toEqualTypeOf<WorkspaceOperation>()
 	})
 
@@ -305,28 +305,29 @@ describe('workspaceToolShape — the operation-discriminated union', () => {
 		['remove', { operation: 'remove', path: 'a.ts' }],
 	]
 
-	for (const [label, value] of valid) {
-		it(`is() accepts a valid '${label}' operation`, () => {
-			expect(contract.is(value)).toBe(true)
-		})
-		it(`parse() returns '${label}' unchanged`, () => {
-			expect(contract.parse(value)).toEqual(value)
-		})
-	}
+	const validRows = valid.map(([label, value]) => ({ label, value }))
 
-	it('is() rejects an operation literal no form declares, switch and workspaces included', () => {
+	it.for(validRows)("accepts a valid '$label' operation", ({ value }) => {
+		expect(contract.is(value)).toBe(true)
+	})
+
+	it.for(validRows)("returns '$label' unchanged from parse", ({ value }) => {
+		expect(contract.parse(value)).toEqual(value)
+	})
+
+	it('rejects an operation literal no form declares, switch and workspaces included', () => {
 		expect(contract.is({ operation: 'destroy', path: 'a.ts' })).toBe(false)
 		expect(contract.is({ operation: 'switch', id: 'w1' })).toBe(false)
 		expect(contract.is({ operation: 'workspaces' })).toBe(false)
 	})
 
-	it('is() rejects a missing operation, or a variant missing its required field', () => {
+	it('rejects a missing operation, or a variant missing its required field', () => {
 		expect(contract.is({ path: 'a.ts' })).toBe(false)
 		expect(contract.is({ operation: 'read' })).toBe(false)
 		expect(contract.is({ operation: 'write', path: 'a.ts' })).toBe(false)
 	})
 
-	it('is() rejects a splice with a non-positive-integer caret component', () => {
+	it('rejects a splice with a non-positive-integer caret component', () => {
 		expect(
 			contract.is({
 				operation: 'splice',
@@ -351,19 +352,19 @@ describe('workspaceToolShape — the operation-discriminated union', () => {
 		).toBe(false)
 	})
 
-	it('is() rejects a search with a non-boolean regex/sensitive or a sub-1 limit', () => {
+	it('rejects a search with a non-boolean regex/sensitive or a sub-1 limit', () => {
 		expect(contract.is({ operation: 'search', query: 'x', regex: 'yes' })).toBe(false)
 		expect(contract.is({ operation: 'search', query: 'x', sensitive: 'no' })).toBe(false)
 		expect(contract.is({ operation: 'search', query: 'x', limit: 0 })).toBe(false)
 	})
 
-	it('generate() produces a value its own guard accepts (round-trip parity)', () => {
+	it('produces a value its own guard accepts in generate', () => {
 		const generated = contract.generate()
 		expect(contract.is(generated)).toBe(true)
 		expect(contract.parse(generated)).toEqual(generated)
 	})
 
-	it('the compiled JSON Schema is an anyOf union whose splice arm carries FOUR FLAT ints (no nested range)', () => {
+	it('compiles a JSON Schema anyOf union whose splice arm carries four flat ints', () => {
 		const anyOf = contract.schema.anyOf
 		expect(Array.isArray(anyOf)).toBe(true)
 		const arms: readonly unknown[] = Array.isArray(anyOf) ? anyOf : []
@@ -549,16 +550,17 @@ describe('databaseToolShape — the operation-discriminated union', () => {
 		['destroy', { operation: 'destroy', id: 'db1' }],
 	]
 
-	for (const [label, value] of valid) {
-		it(`is() accepts a valid '${label}' operation`, () => {
-			expect(contract.is(value)).toBe(true)
-		})
-		it(`parse() returns '${label}' unchanged`, () => {
-			expect(contract.parse(value)).toEqual(value)
-		})
-	}
+	const validRows = valid.map(([label, value]) => ({ label, value }))
 
-	it('is() accepts the SERIALIZED condition form ({ column, operator, values, connector })', () => {
+	it.for(validRows)("accepts a valid '$label' operation", ({ value }) => {
+		expect(contract.is(value)).toBe(true)
+	})
+
+	it.for(validRows)("returns '$label' unchanged from parse", ({ value }) => {
+		expect(contract.parse(value)).toEqual(value)
+	})
+
+	it('accepts the serialized condition form ({ column, operator, values, connector })', () => {
 		expect(
 			contract.is({
 				operation: 'records',
@@ -571,7 +573,7 @@ describe('databaseToolShape — the operation-discriminated union', () => {
 		).toBe(true)
 	})
 
-	it('is() REJECTS the FLUENT condition form ({ column, from }) — a fluent-shaped condition is not a valid SERIALIZED condition', () => {
+	it('rejects the fluent condition form ({ column, from })', () => {
 		expect(
 			contract.is({
 				operation: 'records',
@@ -582,7 +584,7 @@ describe('databaseToolShape — the operation-discriminated union', () => {
 		).toBe(false)
 	})
 
-	it('is() rejects an operator outside the 15-literal union', () => {
+	it('rejects an operator outside the 15-literal union', () => {
 		expect(
 			contract.is({
 				operation: 'records',
@@ -593,7 +595,7 @@ describe('databaseToolShape — the operation-discriminated union', () => {
 		).toBe(false)
 	})
 
-	it('is() rejects a direction outside ascending/descending', () => {
+	it('rejects a direction outside ascending/descending', () => {
 		expect(
 			contract.is({
 				operation: 'records',
@@ -604,7 +606,7 @@ describe('databaseToolShape — the operation-discriminated union', () => {
 		).toBe(false)
 	})
 
-	it('is() rejects an aggregate function outside the 5 literals', () => {
+	it('rejects an aggregate function outside the 5 literals', () => {
 		expect(
 			contract.is({
 				operation: 'aggregate',
@@ -616,7 +618,7 @@ describe('databaseToolShape — the operation-discriminated union', () => {
 		).toBe(false)
 	})
 
-	it('is() accepts a bare-kind column and a { type, optional } column in a TableSpec', () => {
+	it('accepts a bare-kind column and a { type, optional } column in a TableSpec', () => {
 		expect(
 			contract.is({
 				operation: 'create',
@@ -628,7 +630,7 @@ describe('databaseToolShape — the operation-discriminated union', () => {
 		).toBe(true)
 	})
 
-	it('is() rejects an unknown column kind string in a TableSpec', () => {
+	it('rejects an unknown column kind string in a TableSpec', () => {
 		expect(
 			contract.is({
 				operation: 'create',
@@ -638,7 +640,7 @@ describe('databaseToolShape — the operation-discriminated union', () => {
 		).toBe(false)
 	})
 
-	it('is() rejects the obsolete create keys and query criteria fields', () => {
+	it('rejects the obsolete create keys and query criteria fields', () => {
 		expect(
 			contract.is({
 				operation: 'create',
@@ -665,7 +667,7 @@ describe('databaseToolShape — the operation-discriminated union', () => {
 		).toBe(false)
 	})
 
-	it('is() accepts empty index lists and rejects empty groups, blank columns, and nonfinite versions', () => {
+	it('accepts empty index lists and rejects empty groups, blank columns, and nonfinite versions', () => {
 		const base = {
 			operation: 'create',
 			id: 'db1',
@@ -679,18 +681,18 @@ describe('databaseToolShape — the operation-discriminated union', () => {
 		expect(contract.is({ ...base, version: Number.POSITIVE_INFINITY })).toBe(false)
 	})
 
-	it('is() rejects a missing discriminant or an unknown operation', () => {
+	it('rejects a missing discriminant or an unknown operation', () => {
 		expect(contract.is({ id: 'db1', table: 'users' })).toBe(false)
 		expect(contract.is({ operation: 'drop', id: 'db1' })).toBe(false)
 	})
 
-	it('is() accepts a key as a string, a number, or an array of both', () => {
+	it('accepts a key as a string, a number, or an array of both', () => {
 		expect(contract.is({ operation: 'get', id: 'db1', table: 'users', key: '1' })).toBe(true)
 		expect(contract.is({ operation: 'get', id: 'db1', table: 'users', key: 1 })).toBe(true)
 		expect(contract.is({ operation: 'get', id: 'db1', table: 'users', key: ['1', 2] })).toBe(true)
 	})
 
-	it('generate() produces a value its own guard accepts (round-trip parity)', () => {
+	it('produces a value its own guard accepts in generate', () => {
 		const generated = contract.generate()
 		expect(contract.is(generated)).toBe(true)
 		expect(contract.parse(generated)).toEqual(generated)
@@ -727,22 +729,23 @@ describe('relationToolShape — the operation-discriminated union', () => {
 		['links', { operation: 'links', model: 'users', key: '1', relation: 'contacts' }],
 	]
 
-	for (const [label, value] of valid) {
-		it(`is() accepts a valid '${label}' operation`, () => {
-			expect(contract.is(value)).toBe(true)
-		})
-		it(`parse() returns '${label}' unchanged`, () => {
-			expect(contract.parse(value)).toEqual(value)
-		})
-	}
+	const validRows = valid.map(([label, value]) => ({ label, value }))
 
-	it('is() accepts include as a flat string array', () => {
+	it.for(validRows)("accepts a valid '$label' operation", ({ value }) => {
+		expect(contract.is(value)).toBe(true)
+	})
+
+	it.for(validRows)("returns '$label' unchanged from parse", ({ value }) => {
+		expect(contract.parse(value)).toEqual(value)
+	})
+
+	it('accepts include as a flat string array', () => {
 		expect(
 			contract.is({ operation: 'load', model: 'users', key: '1', include: ['contacts.account'] }),
 		).toBe(true)
 	})
 
-	it('is() rejects a link/unlink missing key, relation, or target', () => {
+	it('rejects a link/unlink missing key, relation, or target', () => {
 		expect(
 			contract.is({ operation: 'link', model: 'users', relation: 'contacts', target: '2' }),
 		).toBe(false)
@@ -759,11 +762,11 @@ describe('relationToolShape — the operation-discriminated union', () => {
 		).toBe(false)
 	})
 
-	it('is() rejects an unknown operation literal', () => {
+	it('rejects an unknown operation literal', () => {
 		expect(contract.is({ operation: 'delete', model: 'users', key: '1' })).toBe(false)
 	})
 
-	it('generate() produces a value its own guard accepts (round-trip parity)', () => {
+	it('produces a value its own guard accepts in generate', () => {
 		const generated = contract.generate()
 		expect(contract.is(generated)).toBe(true)
 		expect(contract.parse(generated)).toEqual(generated)

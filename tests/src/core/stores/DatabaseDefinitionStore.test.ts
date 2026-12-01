@@ -16,14 +16,14 @@ import { describe, expect, it } from 'vitest'
 // row the guard refuses throws rather than reading as absent.
 
 describe('DatabaseDefinitionStore — DefinitionStoreInterface conformance', () => {
-	it('set→get round-trips the FULL definition (mixed columns, primary, indexes, and version)', async () => {
+	it('round-trips the full definition (mixed columns, primary, indexes, and version)', async () => {
 		const store = createDatabaseDefinitionStore()
 		const definition = createTestDefinition()
 		await store.set(definition)
 		expect(await store.get('shop')).toEqual(definition)
 	})
 
-	it('set upserts by id — a second set for the SAME id replaces the first', async () => {
+	it('upserts by id so a second set for the same id replaces the first', async () => {
 		const store = createDatabaseDefinitionStore()
 		await store.set(createTestDefinition())
 		const replacement: DatabaseDefinition = {
@@ -35,24 +35,24 @@ describe('DatabaseDefinitionStore — DefinitionStoreInterface conformance', () 
 		expect(await store.get('shop')).toEqual(replacement)
 	})
 
-	it('get of an absent id resolves undefined', async () => {
+	it('resolves undefined for an absent id', async () => {
 		const store = createDatabaseDefinitionStore()
 		expect(await store.get('missing')).toBeUndefined()
 	})
 
-	it('delete removes a stored definition', async () => {
+	it('removes a stored definition on delete', async () => {
 		const store = createDatabaseDefinitionStore()
 		await store.set(createTestDefinition())
 		await store.delete('shop')
 		expect(await store.get('shop')).toBeUndefined()
 	})
 
-	it('delete of an absent id is a silent no-op (does not throw)', async () => {
+	it('ignores delete for an absent id without throwing', async () => {
 		const store = createDatabaseDefinitionStore()
 		await expect(store.delete('never-existed')).resolves.toBeUndefined()
 	})
 
-	it('a definition with no `primary` field round-trips WITHOUT gaining one', async () => {
+	it('round-trips a definition with no primary field without adding one', async () => {
 		const store = createDatabaseDefinitionStore()
 		const definition: DatabaseDefinition = {
 			id: 'no-primary',
@@ -111,7 +111,7 @@ describe('createDatabaseDefinitionStore — default driver', () => {
 })
 
 describe('DatabaseDefinitionStore — malformed stored blob', () => {
-	it('get throws DATABASE when the underlying row holds a non-definition blob, carrying its faults', async () => {
+	it('throws DATABASE when the underlying row holds a non-definition blob, carrying its faults', async () => {
 		const { store, table } = buildDatabaseStoreWithTable()
 		await table.set({ id: 'junk', definition: { totally: 'not a definition' } })
 		const error = await captureToolboxFailure(() => store.get('junk'))
@@ -123,14 +123,14 @@ describe('DatabaseDefinitionStore — malformed stored blob', () => {
 		expect(error instanceof Error ? error.message : '').toContain('store.delete("junk")')
 	})
 
-	it('get throws DATABASE when the underlying row holds a primitive (non-record) blob', async () => {
+	it('throws DATABASE when the underlying row holds a primitive blob', async () => {
 		const { store, table } = buildDatabaseStoreWithTable()
 		await table.set({ id: 'junk-primitive', definition: 'just a string' })
 		const error = await captureToolboxFailure(() => store.get('junk-primitive'))
 		expect(isToolboxError(error) ? error.code : undefined).toBe('DATABASE')
 	})
 
-	it('an undeclared key names the key, the table, and the remedy', async () => {
+	it('names an undeclared key, the table, and the remedy', async () => {
 		const { store, table } = buildDatabaseStoreWithTable()
 		await table.set({
 			id: 'shop',
@@ -147,7 +147,7 @@ describe('DatabaseDefinitionStore — malformed stored blob', () => {
 		expect(text).toContain('store.delete("shop")')
 	})
 
-	it('a row that names another id throws, naming the fault at id', async () => {
+	it('throws when a row names another id and reports the fault at id', async () => {
 		const { store, table } = buildDatabaseStoreWithTable()
 		await table.set({ id: 'shop', definition: createTestDefinition('other') })
 		const error = await captureToolboxFailure(() => store.get('shop'))
@@ -162,7 +162,7 @@ describe('DatabaseDefinitionStore — malformed stored blob', () => {
 		expect(text).not.toContain('declared shape')
 	})
 
-	it('a mismatched row with a long id stays bounded and encodes it', async () => {
+	it('keeps a mismatched row with a long id bounded and encoded', async () => {
 		const { store, table } = buildDatabaseStoreWithTable()
 		await table.set({ id: 'shop', definition: createTestDefinition(`${'o'.repeat(5000)}\nfake`) })
 		const error = await captureToolboxFailure(() => store.get('shop'))
@@ -171,7 +171,7 @@ describe('DatabaseDefinitionStore — malformed stored blob', () => {
 		expect(text).not.toContain('\nfake')
 	})
 
-	it('a refused set with many undeclared keys stays capped', async () => {
+	it('caps a refused set with many undeclared keys', async () => {
 		const { store } = buildDatabaseStoreWithTable()
 		const extras = Object.fromEntries(
 			Array.from({ length: 200 }, (_, index) => [`key-${index}`, index]),
@@ -183,12 +183,12 @@ describe('DatabaseDefinitionStore — malformed stored blob', () => {
 		expect((error instanceof Error ? error.message : '').length).toBeLessThanOrEqual(2048)
 	})
 
-	it('only a missing row reads undefined', async () => {
+	it('reads undefined only for a missing row', async () => {
 		const { store } = buildDatabaseStoreWithTable()
 		await expect(store.get('absent')).resolves.toBeUndefined()
 	})
 
-	it('set refuses what get would and writes nothing', async () => {
+	it('refuses in set what get refuses and writes nothing', async () => {
 		const { store, table } = buildDatabaseStoreWithTable()
 		const malformed: unknown = { ...createTestDefinition(), keys: { items: 'id' } }
 		const error = await captureToolboxFailure(() => Reflect.apply(store.set, store, [malformed]))
@@ -200,7 +200,7 @@ describe('DatabaseDefinitionStore — malformed stored blob', () => {
 		await expect(table.get('shop')).resolves.toBeUndefined()
 	})
 
-	it('delete clears a refused row without reading it, so get reads undefined afterwards', async () => {
+	it('clears a refused row on delete without reading it so get reads undefined afterwards', async () => {
 		const { store, table } = buildDatabaseStoreWithTable()
 		await table.set({ id: 'junk', definition: 'just a string' })
 		await store.delete('junk')

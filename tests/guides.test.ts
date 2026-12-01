@@ -91,7 +91,7 @@ await new GuideCommand({
 	const manifest = parseJSON(requireValue(files['package.json'], 'Missing inventory: package.json'))
 	if (!isRecord(manifest)) throw new Error('Invalid package manifest: package.json')
 
-	it('manifest lists at least one guide', () => {
+	it('lists at least one guide in the manifest', () => {
 		expect(report.input).toEqual([])
 		expect(rows.length).toBeGreaterThan(0)
 		expect(rows.map((row) => row.entry.spec)).toContain(GUIDE_SPEC)
@@ -109,8 +109,9 @@ await new GuideCommand({
 		expect(report.pitch).toEqual([])
 	})
 
-	for (const { entry, guide, source } of rows) {
-		describe(`${entry.concept}`, () => {
+	describe.for(rows.map((row) => ({ ...row, concept: row.entry.concept })))(
+		'$concept',
+		({ entry, guide, source }) => {
 			it('uses only listed fence languages', () => {
 				expect(report.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
 			})
@@ -185,13 +186,13 @@ await new GuideCommand({
 			it('links only to test files that exist', () => {
 				expect(report.tests.filter((finding) => finding.spec === entry.spec)).toEqual([])
 			})
-		})
-	}
+		},
+	)
 
 	// The EXECUTED half. Every preceding check reads a name from guide or source text.
 	// These cases run the flagship fences and assert the values their comments claim.
 	describe('flagship fences', () => {
-		it('the ancestry-tag fence returns the tags, depth, and guard verdicts it claims', () => {
+		it('returns the tags, depth, and guard verdicts claimed by the ancestry-tag fence', () => {
 			expect(tagWorkflow('release')).toBe('workflow:release')
 			expect(tagAgent('reviewer')).toBe('agent:reviewer')
 			const lineage = normalizeLineage(['workflow:release'])
@@ -200,7 +201,7 @@ await new GuideCommand({
 			expect(isAgentFunction(() => 'opaque')).toBe(false)
 		})
 
-		it('the draft-completion fence fills the ids and names it claims', () => {
+		it('fills the ids and names claimed by the draft-completion fence', () => {
 			expect(
 				createWorkflowDraftContract().parse({ phases: [{ tasks: [{ behavior: 'compile' }] }] }),
 			).toBeDefined()
@@ -211,19 +212,19 @@ await new GuideCommand({
 			})
 		})
 
-		it('the relation-include fence expands the flat dot-paths into the tree it claims', () => {
+		it('expands the flat dot-paths into the tree claimed by the relation-include fence', () => {
 			expect(expandInclude(['contacts', 'contacts.account'], 3)).toEqual({
 				contacts: { account: true },
 			})
 		})
 
-		it('the clampQuery fence probes one row past the effective limit it claims', () => {
+		it('probes one row past the effective limit claimed by the clampQuery fence', () => {
 			const { query, limit } = clampQuery(undefined, 100)
 			expect(limit).toBe(100)
 			expect(query.limit).toBe(101)
 		})
 
-		it('the refusal fence returns what its comments claim', () => {
+		it('returns what the comments claim in the refusal fence', () => {
 			expect(isTableSpec({ items: { columns: { id: 'string' } } })).toBe(true)
 			expect(isPrimaryMap({ items: 'id' })).toBe(true)
 			expect(isIndexMap({ items: [['id']] })).toBe(true)
@@ -263,7 +264,7 @@ await new GuideCommand({
 			expect(limitRefusal('x'.repeat(5000)).length).toBe(2048)
 		})
 
-		it('the run-workspace fence reads, refuses, and keeps the active workspace as it claims', async () => {
+		it('reads, refuses, and keeps the active workspace as claimed by the run-workspace fence', async () => {
 			const manager = createWorkspaceManager()
 			const orders = manager.add({ id: 'orders' })
 			const returns = manager.add({ id: 'returns' })
@@ -311,7 +312,7 @@ await new GuideCommand({
 			expect(manager.active).toBe(orders)
 		})
 
-		it('the endpoint-bridge fence returns the row its comment claims', async () => {
+		it('returns the row claimed by the endpoint-bridge fence comment', async () => {
 			const tool = createEndpointTool({
 				name: 'lookupUser',
 				description: 'Look up a user by id.',

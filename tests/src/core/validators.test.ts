@@ -201,7 +201,7 @@ describe('isDatabaseDefinition — narrow an untrusted value to a DatabaseDefini
 })
 
 describe('isTableSpec / isPrimaryMap / isIndexMap — the definition guard parts', () => {
-	it('isTableSpec holds table name to exactly { columns } of valid column specs', () => {
+	it('holds table name to exactly { columns } of valid column specs', () => {
 		expect(isTableSpec({})).toBe(true)
 		expect(isTableSpec({ items: { columns: {} } })).toBe(true)
 		expect(isTableSpec({ items: { columns: { id: 'string' } } })).toBe(true)
@@ -211,7 +211,7 @@ describe('isTableSpec / isPrimaryMap / isIndexMap — the definition guard parts
 		expect(isTableSpec('items')).toBe(false)
 	})
 
-	it('isPrimaryMap holds table name to a nonempty column name', () => {
+	it('holds table name to a nonempty column name', () => {
 		expect(isPrimaryMap({})).toBe(true)
 		expect(isPrimaryMap({ items: 'id' })).toBe(true)
 		expect(isPrimaryMap({ items: '' })).toBe(false)
@@ -219,7 +219,7 @@ describe('isTableSpec / isPrimaryMap / isIndexMap — the definition guard parts
 		expect(isPrimaryMap([])).toBe(false)
 	})
 
-	it('isIndexMap holds table name to groups of nonempty column names', () => {
+	it('holds table name to groups of nonempty column names', () => {
 		expect(isIndexMap({})).toBe(true)
 		expect(isIndexMap({ items: [] })).toBe(true)
 		expect(isIndexMap({ items: [['id'], ['id', 'name']] })).toBe(true)

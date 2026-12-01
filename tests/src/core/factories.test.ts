@@ -70,6 +70,7 @@ import {
 	CallerInstance,
 	buildDatabaseStoreWithTable,
 	collectOwnStrings,
+	collectToolPages,
 	collectWorkspaceText,
 	createCallerToolContext,
 	createDeskTurn,
@@ -124,8 +125,6 @@ import {
 	ScriptedProvider,
 } from '../../setup.js'
 
-afterEach(releaseTestTaskControllers)
-
 describe('union Tool doors', () => {
 	it.each([
 		{ tool: createWorkspaceTool(), operation: 'read' },
@@ -136,7 +135,7 @@ describe('union Tool doors', () => {
 		{ tool: createDatabaseTool(), operation: 'create' },
 		{ tool: createRelationTool({ managers: {} }), operation: 'find' },
 	])(
-		'$tool.name reads each top-level argument once before refusing',
+		'reads each top-level argument once before refusing in $tool.name',
 		async ({ tool, operation }) => {
 			const reads = createRecorder<readonly []>()
 			const error = await readToolboxRejection(
@@ -173,7 +172,9 @@ describe('union Tool doors', () => {
 // ── createToolFunction — wraps a registered tool as a WorkflowFunction ───────
 
 describe('createToolFunction — wraps a registered tool as a WorkflowFunction', () => {
-	it('happy path: executes the named tool with controller.input and returns its value', async () => {
+	afterEach(releaseTestTaskControllers)
+
+	it('executes the named tool with controller.input and returns its value', async () => {
 		const tools = createToolManager()
 		const seen = createRecorder<readonly [Readonly<Record<string, unknown>>]>()
 		tools.add(
@@ -192,7 +193,7 @@ describe('createToolFunction — wraps a registered tool as a WorkflowFunction',
 		expect(seen.calls[0]?.[0]).toEqual({ path: '/repo' })
 	})
 
-	it('a task input the tool does not declare refuses through the tool door, and the handler never runs', async () => {
+	it('refuses a task input the tool does not declare through the tool door without running the handler', async () => {
 		const tools = createToolManager()
 		const seen = createRecorder<readonly []>()
 		tools.add(
@@ -214,7 +215,7 @@ describe('createToolFunction — wraps a registered tool as a WorkflowFunction',
 		expect(seen.calls).toHaveLength(0)
 	})
 
-	it('the running task`s cancellation reaches the tool handler through the execution context', async () => {
+	it('forwards task cancellation to the tool handler through the execution context', async () => {
 		const tools = createToolManager()
 		tools.add(
 			createTool({
@@ -232,7 +233,7 @@ describe('createToolFunction — wraps a registered tool as a WorkflowFunction',
 		expect(await running).toBe('observed')
 	})
 
-	it('a directly thrown tool error is preserved by identity', async () => {
+	it('preserves a directly thrown tool error by identity', async () => {
 		const tools = createToolManager()
 		const thrown = new Error('tool exploded')
 		tools.add(
@@ -248,7 +249,7 @@ describe('createToolFunction — wraps a registered tool as a WorkflowFunction',
 		expect(error).toBe(thrown)
 	})
 
-	it('an UNREGISTERED tool name throws a typed TOOL ToolboxError', async () => {
+	it('throws a typed TOOL ToolboxError for an unregistered tool name', async () => {
 		const tools = createToolManager()
 		const fn = createToolFunction(tools, 'missing')
 		const error = await readToolboxRejection(fn(await createTestTaskController()))
@@ -291,7 +292,7 @@ describe('createToolFunction — wraps a registered tool as a WorkflowFunction',
 		}
 	})
 
-	it('composed into a real runner: a task whose `run` maps to a createToolFunction entry dispatches the tool for real', async () => {
+	it('dispatches a createToolFunction entry for real inside a composed runner', async () => {
 		const tools = createToolManager()
 		tools.add(createTool({ name: 'scan', execute: () => 'scanned' }))
 		const definition: WorkflowDefinition = {
@@ -313,6 +314,8 @@ describe('createToolFunction — wraps a registered tool as a WorkflowFunction',
 // ── createAgentFunction — wraps a live AgentInterface as a WorkflowFunction ──
 
 describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunction', () => {
+	afterEach(releaseTestTaskControllers)
+
 	it('projects the full settled agent result as exact JSON', async () => {
 		const agent = createAgent(
 			new ScriptedProvider([
@@ -333,7 +336,7 @@ describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunct
 		})
 	})
 
-	it('native per-run signal: a mid-generate abort settles as a partial result', async () => {
+	it('settles a mid-generate abort as a partial result via the native per-run signal', async () => {
 		const provider = new ScriptedProvider([{ content: 'partial-content' }], { delay: 200 })
 		const agent = createAgent(provider)
 		const controller = new AbortController()
@@ -345,7 +348,7 @@ describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunct
 		expect(isRecord(value) ? value.partial : undefined).toBe(true)
 	})
 
-	it('native per-run signal: an already-aborted controller never starts the provider', async () => {
+	it('never starts the provider for an already-aborted controller', async () => {
 		const provider = new ScriptedProvider([{ content: 'unreached' }])
 		const abort = new AbortController()
 		const controller = await createTestTaskController({ signal: abort.signal })
@@ -356,7 +359,7 @@ describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunct
 		expect(provider.started).toBe(0)
 	})
 
-	it('DEPTH on depth exceed throws a typed ToolboxError and never runs the agent', async () => {
+	it('throws a typed DEPTH ToolboxError on depth exceed without running the agent', async () => {
 		const provider = new ScriptedProvider([{ content: 'x' }])
 		const agent = createAgent(provider)
 		const fn = createAgentFunction(agent, {
@@ -369,7 +372,7 @@ describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunct
 		expect(provider.started).toBe(0)
 	})
 
-	it('DEPTH on ancestry cycle throws a typed ToolboxError and never runs', async () => {
+	it('throws a typed DEPTH ToolboxError on ancestry cycle without running', async () => {
 		const provider = new ScriptedProvider([{ content: 'x' }])
 		const agent = createAgent(provider)
 		const fn = createAgentFunction(agent, {
@@ -380,7 +383,7 @@ describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunct
 		expect(provider.started).toBe(0)
 	})
 
-	it('bound nested workflow dispatches through propagated functions and store', async () => {
+	it('dispatches a bound nested workflow through propagated functions and store', async () => {
 		const agent = createAgent(new ScriptedProvider([{ content: 'audited' }]))
 		const store = createMemoryWorkflowStore()
 		expect(agent.context.tools.count).toBe(0)
@@ -406,7 +409,7 @@ describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunct
 		})
 	})
 
-	it('a bound nested workflow tool refuses its no-arg containing-workflow target as a cycle', async () => {
+	it('refuses a bound nested workflow tool no-arg containing-workflow target as a cycle', async () => {
 		const agent = createAgent(new ScriptedProvider([{ content: 'bound' }]))
 		await createAgentFunction(agent, { runner: createWorkflowRunner() })(
 			await createTestTaskController({ workflow: 'containing' }),
@@ -420,7 +423,7 @@ describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunct
 		expect(text).toContain('send steps with a new name')
 	})
 
-	it('a bound tool wraps no phases and never runs them: its empty-args call is DEPTH, never SCHEDULE', async () => {
+	it('refuses an empty-args bound tool call with DEPTH rather than SCHEDULE', async () => {
 		const store = new RecordingWorkflowStore()
 		const agent = createAgent(new ScriptedProvider([{ content: 'bound' }]))
 		await createAgentFunction(agent, { runner: createWorkflowRunner(), store })(
@@ -434,7 +437,7 @@ describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunct
 		expect(store.attempts).toBe(0)
 	})
 
-	it('composed into a real runner: a task whose `run` maps to a createAgentFunction entry dispatches the agent for real', async () => {
+	it('dispatches a createAgentFunction entry for real inside a composed runner', async () => {
 		const agent = createAgent(new ScriptedProvider([{ content: 'audited' }]))
 		const definition: WorkflowDefinition = {
 			id: 'wf',
@@ -494,7 +497,7 @@ describe('createAgentFunction — contextual metadata and lifecycle guards', () 
 		expect(agent.status).toBe('error')
 	})
 
-	it('a concurrent same-agent loser rejects before replacing the bound workflow tool', async () => {
+	it('rejects a concurrent same-agent loser before replacing the bound workflow tool', async () => {
 		const agent = createAgent(new ScriptedProvider([{ content: 'slow' }], { delay: 40 }))
 		const fn = createAgentFunction(agent, { runner: createWorkflowRunner() })
 		const first = fn(await createTestTaskController({ workflow: 'first' }))
@@ -549,7 +552,7 @@ describe('createWorkflowFunctions — recursion-safe registry composition', () =
 		expect(Object.getPrototypeOf(functions)).toBeNull()
 	})
 
-	it('the native runner rejects every unregistered inherited-record name as TRANSITION', () => {
+	it('rejects every unregistered inherited-record name as TRANSITION in the native runner', () => {
 		const runner = createWorkflowRunner()
 		const functions = createWorkflowFunctions(runner)
 		for (const name of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__']) {
@@ -568,7 +571,7 @@ describe('createWorkflowFunctions — recursion-safe registry composition', () =
 		}
 	})
 
-	it('the native runner executes dangerous names only when they are registered as own entries', async () => {
+	it('executes dangerous names in the native runner only when registered as own entries', async () => {
 		const runner = createWorkflowRunner()
 		const leaves: Record<string, WorkflowFunction> = {}
 		for (const name of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__']) {
@@ -746,7 +749,7 @@ describe('workflow/agent recursion through real providers and runners', () => {
 })
 
 describe('a bound workflow tool runs under the agent authority', () => {
-	it('an agent with no authority denies the call, so the nested run never starts', async () => {
+	it('denies the call when the agent has no authority so the nested run never starts', async () => {
 		const store = createMemoryWorkflowStore()
 		const entered = createRecorder<readonly []>()
 		const provider = new ScriptedProvider([
@@ -777,7 +780,7 @@ describe('a bound workflow tool runs under the agent authority', () => {
 		expect(provider.started).toBe(2)
 	})
 
-	it('the same call runs under an authority that allows it', async () => {
+	it('runs the same call under an authority that allows it', async () => {
 		const store = createMemoryWorkflowStore()
 		const entered = createRecorder<readonly []>()
 		const provider = new ScriptedProvider([
@@ -809,7 +812,7 @@ describe('a bound workflow tool runs under the agent authority', () => {
 })
 
 describe('createWorkflowTool — its parameters advertise the FLAT authoring shape', () => {
-	it('the advertised parameters expose only name/steps (no id/phases)', () => {
+	it('exposes only name and steps in the advertised parameters', () => {
 		const tool = createWorkflowTool(createNestedWorkflow(), createWorkflowRunner())
 		expect(tool.parameters?.type).toBe('object')
 		const properties = tool.parameters?.properties
@@ -818,7 +821,7 @@ describe('createWorkflowTool — its parameters advertise the FLAT authoring sha
 		expect(isRecord(properties) ? 'phases' in properties : true).toBe(false)
 	})
 
-	it('the step `name` field carries a description', () => {
+	it('carries a description on the step name field', () => {
 		const tool = createWorkflowTool(createNestedWorkflow(), createWorkflowRunner())
 		const properties = tool.parameters?.properties
 		const steps = isRecord(properties) ? properties.steps : undefined
@@ -830,7 +833,7 @@ describe('createWorkflowTool — its parameters advertise the FLAT authoring sha
 })
 
 describe('createWorkflowTool — authoring forms (flat / draft / full / precedence)', () => {
-	it('a valid authored full-form blob runs that workflow and RETURNS the plain run summary', async () => {
+	it('runs a valid authored full-form blob and returns the plain run summary', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner())
 		const summary = readToolboxSummary(
 			await tool.execute({ ...createNestedWorkflow('authored') }, createTestToolContext()),
@@ -838,7 +841,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		expect(summary).toEqual({ status: 'completed', count: 1 })
 	})
 
-	it('no authored args runs the WRAPPED definition (the tool genuinely wraps it)', async () => {
+	it('runs the wrapped definition when no authored args are provided', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner())
 		expect(readToolboxSummary(await tool.execute({}, createTestToolContext()))).toEqual({
 			status: 'completed',
@@ -846,7 +849,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		})
 	})
 
-	it('an omitted behavior completes with native JSON null', async () => {
+	it('completes an omitted behavior with native JSON null', async () => {
 		const store = createMemoryWorkflowStore()
 		const tool = createWorkflowTool(createNestedWorkflow('omitted'), createWorkflowRunner(), {
 			store,
@@ -863,7 +866,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		})
 	})
 
-	it('an unresolved named behavior preserves the native TRANSITION WorkflowError', async () => {
+	it('preserves the native TRANSITION WorkflowError for an unresolved named behavior', async () => {
 		const store = new RecordingWorkflowStore()
 		const definition: WorkflowDefinition = {
 			id: 'unresolved',
@@ -881,7 +884,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		expect(store.attempts).toBe(0)
 	})
 
-	it('a malformed authored blob refuses with what to correct, carrying every fault', async () => {
+	it('refuses a malformed authored blob with what to correct, carrying every fault', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner())
 		const error = await readToolboxRejection(
 			tool.execute(
@@ -903,7 +906,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		expect(text).toContain('phases.0.concurrency: constraint')
 	})
 
-	it('a draft timeout outside 1..MAX_TIMER_MS reaches the model as a named refusal, never as the strict gate', async () => {
+	it('reports a draft timeout outside 1..MAX_TIMER_MS as a named refusal rather than the strict gate', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner())
 		for (const timeout of [0, -1, MAX_TIMER_MS + 1]) {
 			const error = await readToolboxRejection(
@@ -914,7 +917,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		}
 	})
 
-	it('a draft concurrency past the safe integers refuses at the door, as the strict contract does', async () => {
+	it('refuses a draft concurrency past the safe integers at the door as the strict contract does', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner())
 		const error = await readToolboxRejection(
 			tool.execute(
@@ -926,7 +929,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		expect(error instanceof Error ? error.message : '').toContain('phases.0.concurrency')
 	})
 
-	it('a key the chosen form does not declare refuses, and the text lists the declared keys', async () => {
+	it('refuses an undeclared key for the chosen form and lists the declared keys', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner())
 		const flat = await readToolboxRejection(
 			tool.execute({ steps: [{ name: 'compile' }], behaviour: 'x' }, createTestToolContext()),
@@ -943,7 +946,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		])
 	})
 
-	it('a blob with neither steps nor phases is told to send the advertised form', async () => {
+	it('tells a blob with neither steps nor phases to send the advertised form', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner())
 		const error = await readToolboxRejection(
 			tool.execute({ name: 'release' }, createTestToolContext()),
@@ -953,7 +956,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		])
 	})
 
-	it('a leaf the draft contract repairs still runs: a numeric string timeout reaches the runner as a number', async () => {
+	it('runs a leaf repaired by the draft contract such as a numeric string timeout', async () => {
 		const store = createMemoryWorkflowStore()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			store,
@@ -966,7 +969,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		expect((await store.get('repaired'))?.phases[0]?.tasks[0]?.timeout).toBe(500)
 	})
 
-	it('a refusal stays within about 2 KB however many faults the call carries', async () => {
+	it('bounds a refusal within about 2 KB regardless of fault count', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner())
 		const extras = Object.fromEntries(
 			Array.from({ length: 200 }, (_, index) => [`key-${index}`, index]),
@@ -980,7 +983,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		expect(text).toContain('more faults')
 	})
 
-	it('a wrapped definition with no task rejects SCHEDULE on an empty-args call, and an authored form still runs', async () => {
+	it('rejects SCHEDULE for an empty-args call on a taskless wrapped definition while still running authored forms', async () => {
 		const tool = createWorkflowTool(
 			{ id: 'release', name: 'Release', phases: [] },
 			createWorkflowRunner(),
@@ -995,7 +998,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		).toEqual({ status: 'completed', count: 1 })
 	})
 
-	it('a wrapped definition the strict contract refuses throws TOOL, naming the definition', async () => {
+	it('throws TOOL naming the definition when the strict contract refuses a wrapped definition', async () => {
 		const definition: WorkflowDefinition = { id: 'wrapped', name: '', phases: [] }
 		const tool = createWorkflowTool(definition, createWorkflowRunner())
 		const error = await readToolboxRejection(tool.execute({}, createTestToolContext()))
@@ -1004,7 +1007,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		expect(error instanceof Error ? error.message : '').toContain('name: constraint')
 	})
 
-	it('hostile argument traversal refuses before runner functions or persistence start', async () => {
+	it('refuses hostile argument traversal before runner functions or persistence start', async () => {
 		const entered = createRecorder<readonly []>()
 		const store = new RecordingWorkflowStore()
 		const tool = createWorkflowTool(
@@ -1039,7 +1042,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		expect(store.attempts).toBe(0)
 	})
 
-	it('an over-deep call throws a typed DEPTH ToolboxError without running', async () => {
+	it('throws a typed DEPTH ToolboxError for an over-deep call without running', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow(), createWorkflowRunner(), {
 			lineage: buildToolLineageFixture(MAX_WORKFLOW_CHAIN + 1),
 		})
@@ -1050,7 +1053,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		expect(error instanceof Error ? error.message : '').toContain('max depth')
 	})
 
-	it('a cyclic call throws a typed DEPTH ToolboxError', async () => {
+	it('throws a typed DEPTH ToolboxError for a cyclic call', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow(), createWorkflowRunner(), {
 			lineage: ['workflow:loop', 'agent:a'],
 		})
@@ -1061,14 +1064,14 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		expect(error instanceof Error ? error.message : '').toContain('cycle')
 	})
 
-	it('the draft contract accepts an ids-omitted blob but the tool rejects an explicitly-empty id', () => {
+	it('accepts an ids-omitted blob in the draft contract while rejecting an explicitly-empty id', () => {
 		const draft = createWorkflowDraftContract()
 		const omitted: WorkflowDraft = { phases: [{ tasks: [{ behavior: 'a' }] }] }
 		expect(draft.is(omitted)).toBe(true)
 		expect(draft.parse({ id: '', phases: [] })).toBeUndefined()
 	})
 
-	it('the tool runs an ids-OMITTED nested draft end-to-end → completed with the right result count', async () => {
+	it('runs an ids-omitted nested draft end-to-end to completed with the right result count', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			functions: { x: () => 'x', y: () => 'y' },
 		})
@@ -1083,7 +1086,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		expect(summary).toEqual({ status: 'completed', count: 2 })
 	})
 
-	it('the tool runs a minimal FLAT steps blob end-to-end → { status: completed, count: N }', async () => {
+	it('runs a minimal flat steps blob end-to-end to { status: completed, count: N }', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			functions: { compile: () => 'compiled', publish: () => 'published' },
 		})
@@ -1096,14 +1099,14 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		expect(summary).toEqual({ status: 'completed', count: 2 })
 	})
 
-	it('a flat blob that cannot expand refuses with the step it names', async () => {
+	it('refuses a flat blob that cannot expand with the step it names', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner())
 		const error = await readToolboxRejection(tool.execute({ steps: [{}] }, createTestToolContext()))
 		expect(isToolError(error) ? error.code : undefined).toBe('ARGUMENTS')
 		expect(error instanceof Error ? error.message : '').toContain('steps.0.name: missing')
 	})
 
-	it('a top-level tool contextually adapts a raw agent registry', async () => {
+	it('adapts a raw agent registry contextually in a top-level tool', async () => {
 		const agent = createAgent(new ScriptedProvider([{ content: 'tool-agent' }]))
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			agents: { review: agent },
@@ -1145,7 +1148,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		expect(isToolboxError(error) ? error.code : undefined).toBe('DEPTH')
 	})
 
-	it('a blob carrying BOTH `steps` and `phases` refuses `phases` rather than ignoring it', async () => {
+	it('refuses phases rather than ignoring it when a blob carries both steps and phases', async () => {
 		const entered = createRecorder<readonly []>()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			functions: {
@@ -1173,7 +1176,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 })
 
 describe('createWorkflowTool — tool-through-manager execution', () => {
-	it('a SUCCESS maps to a SINGLE-LEVEL ToolResult — value IS the plain summary, no nested envelope', async () => {
+	it('maps a success to a single-level ToolResult whose value is the plain summary', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner())
 		const result = await executeThroughManager(tool)
 		if (!result.success) throw new Error(result.error)
@@ -1183,7 +1186,7 @@ describe('createWorkflowTool — tool-through-manager execution', () => {
 		expect(result.name).toBe('workflow')
 	})
 
-	it('a FAILURE maps to a SINGLE-LEVEL ToolResult — a TOP-LEVEL error, no value', async () => {
+	it('maps a failure to a single-level ToolResult with a top-level error and no value', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			lineage: buildToolLineageFixture(MAX_WORKFLOW_CHAIN + 1),
 		})
@@ -1193,7 +1196,7 @@ describe('createWorkflowTool — tool-through-manager execution', () => {
 		expect(result.id).toBe('call-1')
 	})
 
-	it('the manager constructs the expected success-discriminated ToolResult shapes directly', async () => {
+	it('constructs the expected success-discriminated ToolResult shapes directly in the manager', async () => {
 		const failing = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			lineage: buildToolLineageFixture(MAX_WORKFLOW_CHAIN + 1),
 		})
@@ -1219,7 +1222,7 @@ describe('createWorkflowTool — tool-through-manager execution', () => {
 // ── createWorkflowTool native store propagation ─────────────────────────────
 
 describe('createWorkflowTool — optional native durable store', () => {
-	it('a successful authored run PERSISTS the final snapshot into the provided store', async () => {
+	it('persists the final snapshot into the provided store on a successful authored run', async () => {
 		const store = createMemoryWorkflowStore()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			store,
@@ -1237,7 +1240,7 @@ describe('createWorkflowTool — optional native durable store', () => {
 		expect(persisted?.status).toBe('completed')
 	})
 
-	it('the persisted snapshot round-trips through the strict contract and is restorable', async () => {
+	it('round-trips the persisted snapshot through the strict contract for restoration', async () => {
 		const store = createMemoryWorkflowStore()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			store,
@@ -1250,7 +1253,7 @@ describe('createWorkflowTool — optional native durable store', () => {
 		)
 	})
 
-	it('repeated flat names deterministically replace the same stored workflow snapshot', async () => {
+	it('replaces the same stored workflow snapshot deterministically for repeated flat names', async () => {
 		const store = createMemoryWorkflowStore()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			functions: { one: () => 1, two: () => 2 },
@@ -1265,7 +1268,7 @@ describe('createWorkflowTool — optional native durable store', () => {
 		expect((await store.get('shared'))?.phases).toHaveLength(2)
 	})
 
-	it('an ABSENT store has NO persistence side effects', async () => {
+	it('produces no persistence side effects when store is absent', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner())
 		const summary = readToolboxSummary(
 			await tool.execute({ ...createNestedWorkflow('no-store') }, createTestToolContext()),
@@ -1274,7 +1277,7 @@ describe('createWorkflowTool — optional native durable store', () => {
 		// No store was supplied; nothing to assert beyond the run completing without error.
 	})
 
-	it('a depth refusal never reaches native runner persistence', async () => {
+	it('stops a depth refusal before native runner persistence runs', async () => {
 		const store = createMemoryWorkflowStore()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			store,
@@ -1286,7 +1289,7 @@ describe('createWorkflowTool — optional native durable store', () => {
 		expect(await store.get('unreached')).toBeUndefined()
 	})
 
-	it('native persistence records the ordered pending, running, completed subsequence', async () => {
+	it('records the ordered pending, running, and completed subsequence in native persistence', async () => {
 		const store = new RecordingWorkflowStore()
 		const tool = createWorkflowTool(createNestedWorkflow('recorded'), createWorkflowRunner(), {
 			store,
@@ -1301,7 +1304,7 @@ describe('createWorkflowTool — optional native durable store', () => {
 		expect(completed).toBeGreaterThan(running)
 	})
 
-	it('an always-rejecting store surfaces durable false and a persistence fault', async () => {
+	it('surfaces durable false and a persistence fault from an always-rejecting store', async () => {
 		const store = new RecordingWorkflowStore(Number.POSITIVE_INFINITY)
 		const result = await createWorkflowTool(
 			createNestedWorkflow('rejected'),
@@ -1316,7 +1319,7 @@ describe('createWorkflowTool — optional native durable store', () => {
 		})
 	})
 
-	it('a fail-once store can recover durability while retaining the first fault', async () => {
+	it('recovers durability on a fail-once store while retaining the first fault', async () => {
 		const store = new RecordingWorkflowStore(1)
 		const result = await createWorkflowTool(
 			createNestedWorkflow('fail-once'),
@@ -1336,7 +1339,7 @@ describe('createWorkflowTool — optional native durable store', () => {
 // ── createWorkspaceTool — unified manager/store options ─────────────────────
 
 describe('createWorkspaceTool — default (in-memory manager constructed)', () => {
-	it('with no options, edits land on a freshly-constructed in-memory-backed manager', async () => {
+	it('lands edits on a freshly-constructed in-memory-backed manager when options are omitted', async () => {
 		const tool = createWorkspaceTool()
 		expect(tool.name).toBe('workspace')
 		const result = await tool.execute(
@@ -1387,7 +1390,7 @@ describe('createWorkspaceTool — default (in-memory manager constructed)', () =
 		)
 	})
 
-	it('an operation no form declares refuses with every candidate', async () => {
+	it('refuses an undeclared operation with every candidate', async () => {
 		const tool = createWorkspaceTool()
 		const error = await readToolboxRejection(
 			Promise.resolve().then(() => tool.execute({ operation: 'unknown' }, createTestToolContext())),
@@ -1412,7 +1415,7 @@ describe('createWorkspaceTool — default (in-memory manager constructed)', () =
 		expect(text).not.toContain('"workspaces"')
 	})
 
-	it('switch and workspaces refuse as operations no form declares', async () => {
+	it('refuses switch and workspaces as undeclared operations', async () => {
 		const manager = createWorkspaceManager()
 		const registered = manager.add()
 		const tool = createWorkspaceTool({ manager })
@@ -1433,7 +1436,7 @@ describe('createWorkspaceTool — default (in-memory manager constructed)', () =
 		}
 	})
 
-	it('no call through the tool moves the active workspace or adds one', async () => {
+	it('never moves the active workspace or adds one on any tool call', async () => {
 		const manager = createWorkspaceManager()
 		const first = manager.add()
 		const second = manager.add()
@@ -1472,7 +1475,7 @@ describe('createWorkspaceTool — default (in-memory manager constructed)', () =
 		expect(second.count).toBe(0)
 	})
 
-	it('a missing operation refuses with every candidate', async () => {
+	it('refuses a missing operation with every candidate', async () => {
 		const tool = createWorkspaceTool()
 		const error = await readToolboxRejection(
 			Promise.resolve().then(() => tool.execute({}, createTestToolContext())),
@@ -1489,7 +1492,7 @@ describe('createWorkspaceTool — default (in-memory manager constructed)', () =
 		expect(error instanceof Error ? error.message : '').toContain('variant; the value matches none')
 	})
 
-	it('a known operation refuses with its own faults and the keys it takes', async () => {
+	it('refuses a known operation with its own faults and the keys it takes', async () => {
 		const tool = createWorkspaceTool()
 		const missing = await readToolboxRejection(
 			Promise.resolve().then(() => tool.execute({ operation: 'read' }, createTestToolContext())),
@@ -1512,14 +1515,14 @@ describe('createWorkspaceTool — default (in-memory manager constructed)', () =
 		expect(extra instanceof Error ? extra.message : '').toContain('depth: extra')
 	})
 
-	it('a union repairs a lossless numeric string limit', async () => {
+	it('repairs a lossless numeric string limit in the union', async () => {
 		const tool = createWorkspaceTool()
 		expect(
 			await tool.execute({ operation: 'search', query: 'x', limit: '5' }, createTestToolContext()),
 		).toEqual([])
 	})
 
-	it('a union refuses a nonnumeric limit, naming the operation`s own key', async () => {
+	it('refuses a nonnumeric limit in the union while naming the operation key', async () => {
 		const tool = createWorkspaceTool()
 		const error = await readToolboxRejection(
 			Promise.resolve().then(() =>
@@ -1533,7 +1536,7 @@ describe('createWorkspaceTool — default (in-memory manager constructed)', () =
 		expect(text).toContain('limit: type')
 	})
 
-	it('a known operation carrying many undeclared keys stays within about 2 KB and says how many it left out', async () => {
+	it('bounds a known operation carrying many undeclared keys within about 2 KB', async () => {
 		const tool = createWorkspaceTool()
 		const extras = Object.fromEntries(
 			Array.from({ length: 200 }, (_, index) => [`key-${index}`, index]),
@@ -1549,7 +1552,7 @@ describe('createWorkspaceTool — default (in-memory manager constructed)', () =
 		expect(message).toContain('more faults')
 	})
 
-	it('an untrusted operation stays bounded in the refusal', async () => {
+	it('bounds an untrusted operation in the refusal', async () => {
 		const tool = createWorkspaceTool()
 		const error = await readToolboxRejection(
 			Promise.resolve().then(() =>
@@ -1559,7 +1562,7 @@ describe('createWorkspaceTool — default (in-memory manager constructed)', () =
 		expect((error instanceof Error ? error.message : '').length).toBeLessThanOrEqual(2048)
 	})
 
-	it('an empty path or query refuses, and an empty replacement is a deletion', async () => {
+	it('refuses an empty path or query and treats an empty replacement as a deletion', async () => {
 		const tool = createWorkspaceTool()
 		await tool.execute(
 			{ operation: 'write', path: 'a.txt', content: 'alpha beta' },
@@ -1589,7 +1592,7 @@ describe('createWorkspaceTool — default (in-memory manager constructed)', () =
 		)
 	})
 
-	it('a read miss is an explicit null, told apart from an empty file', async () => {
+	it('returns an explicit null for a read miss distinct from an empty file', async () => {
 		const tool = createWorkspaceTool()
 		expect(
 			await tool.execute({ operation: 'read', path: 'absent.txt' }, createTestToolContext()),
@@ -1606,7 +1609,7 @@ describe('createWorkspaceTool — default (in-memory manager constructed)', () =
 		).toBeNull()
 	})
 
-	it('replace, splice, move, and remove refuse with no active workspace and create none', async () => {
+	it('refuses replace, splice, move, and remove with no active workspace without creating one', async () => {
 		const manager = createWorkspaceManager()
 		const tool = createWorkspaceTool({ manager })
 		for (const args of [
@@ -1638,7 +1641,7 @@ describe('createWorkspaceTool — default (in-memory manager constructed)', () =
 })
 
 describe('createWorkspaceTool — explicit store (persistence observable through the store)', () => {
-	it('a write through the tool is retrievable through a fresh manager over the SAME store', async () => {
+	it('retrieves a write through the tool from a fresh manager over the same store', async () => {
 		const store = createMemoryWorkspaceStore()
 		const tool = createWorkspaceTool({ store })
 		await tool.execute(
@@ -1657,7 +1660,7 @@ describe('createWorkspaceTool — explicit store (persistence observable through
 		expect(opened?.read('a.txt')).toBe('x')
 	})
 
-	it('the tool operates correctly (its handler works) when constructed over a store', async () => {
+	it('executes operations when constructed over a store', async () => {
 		const store = createMemoryWorkspaceStore()
 		const tool = createWorkspaceTool({ store })
 		const result = await tool.execute(
@@ -1683,7 +1686,7 @@ describe('createWorkspaceTool — explicit manager (drives the caller`s manager 
 		expect(workspace.read('a.ts')).toBe('const x = 1')
 	})
 
-	it('a caller-supplied manager with no active workspace still auto-creates on a write', async () => {
+	it('auto-creates on a write when a caller-supplied manager has no active workspace', async () => {
 		const manager = createWorkspaceManager()
 		expect(manager.active).toBeUndefined()
 		const tool = createWorkspaceTool({ manager })
@@ -1692,7 +1695,7 @@ describe('createWorkspaceTool — explicit manager (drives the caller`s manager 
 		expect(manager.active?.read('x.txt')).toBe('y')
 	})
 
-	it('a registry holding workspaces and none active: a write adds one workspace and activates it', async () => {
+	it('adds and activates a workspace on write when a registry holds workspaces with none active', async () => {
 		const manager = createWorkspaceManager()
 		manager.add({ id: 'gone' })
 		const kept = manager.add({ id: 'kept' })
@@ -1706,7 +1709,7 @@ describe('createWorkspaceTool — explicit manager (drives the caller`s manager 
 		expect(kept.has('x.txt')).toBe(false)
 	})
 
-	it('a manager built over a store lets the tool`s edits be persisted by the caller afterwards', async () => {
+	it('lets the caller persist edits from a manager built over a store afterwards', async () => {
 		const store = createMemoryWorkspaceStore()
 		const manager = createWorkspaceManager({ store })
 		manager.add({ id: 'w' })
@@ -1736,7 +1739,7 @@ describe('createWorkspaceTool — list projects each file with its text or binar
 })
 
 describe('createWorkspaceTool — precedence: manager wins when BOTH manager and store are given', () => {
-	it('the caller-supplied manager drives the tool; the store is not built into a competing manager', async () => {
+	it('drives the caller-supplied manager without building the store into a competing manager', async () => {
 		const store = createMemoryWorkspaceStore()
 		const manager = createWorkspaceManager()
 		const workspace = manager.add()
@@ -1756,7 +1759,7 @@ describe('createWorkspaceTool — precedence: manager wins when BOTH manager and
 
 describe('createWorkspaceTool — an Agent caller selects the workspace', () => {
 	it.each(DESK_OPERATIONS)(
-		'T.1 $args.operation acts on the caller`s workspace and leaves orders and the active pointer alone',
+		'acts on the caller workspace via $args.operation and leaves orders and active unchanged',
 		async ({ args, result, files }) => {
 			const desk = seedWorkspaceDesk(createWorkspaceManager())
 			const tool = createWorkspaceTool({ manager: desk.manager })
@@ -1772,7 +1775,7 @@ describe('createWorkspaceTool — an Agent caller selects the workspace', () => 
 		{ label: 'a context with no caller', caller: false, value: undefined },
 		{ label: 'a caller with no workspace key', caller: true, value: { subject: 'reader' } },
 	])(
-		'T.2 $label acts on the active workspace, the no-active rule included',
+		'acts on the active workspace for $label, including the no-active rule',
 		async ({ caller, value }) => {
 			const context = caller ? createCallerToolContext(value) : createTestToolContext()
 			const desk = seedWorkspaceDesk(createWorkspaceManager())
@@ -1796,7 +1799,7 @@ describe('createWorkspaceTool — an Agent caller selects the workspace', () => 
 		},
 	)
 
-	it('T.3 a caller`s workspace is accepted by identity alone, for every operation', async () => {
+	it('accepts a caller workspace by identity alone for every operation', async () => {
 		const desk = seedWorkspaceDesk(createWorkspaceManager())
 		const other = createWorkspaceManager().add({ id: 'returns' })
 		other.write('returns.txt', DESK_TEXT.returns)
@@ -1834,7 +1837,7 @@ describe('createWorkspaceTool — an Agent caller selects the workspace', () => 
 		expect(text).toContain('context.workspaces')
 	})
 
-	it('T.4 a run that shows no workspace reads nothing and edits nothing', async () => {
+	it('reads nothing and edits nothing when a run shows no workspace', async () => {
 		const desk = seedWorkspaceDesk(createWorkspaceManager())
 		const tool = createWorkspaceTool({ manager: desk.manager })
 		const context = createCallerToolContext({ workspace: undefined, files: undefined })
@@ -1869,7 +1872,7 @@ describe('createWorkspaceTool — an Agent caller selects the workspace', () => 
 		expect(desk.manager.active).toBe(desk.orders)
 	})
 
-	it('T.12 a malformed Agent caller refuses every operation, and a caller with no workspace key keeps the host`s selection', async () => {
+	it('refuses a malformed Agent caller on every operation while keeping host selection without a workspace key', async () => {
 		const desk = seedWorkspaceDesk(createWorkspaceManager())
 		const tool = createWorkspaceTool({ manager: desk.manager })
 		for (const caller of [
@@ -1896,7 +1899,7 @@ describe('createWorkspaceTool — an Agent caller selects the workspace', () => 
 		).toBe(DESK_TEXT.orders)
 	})
 
-	it('T.12 a caller that holds workspace through a class instance or its prototype refuses every operation', async () => {
+	it('refuses a caller holding workspace on a class instance or prototype for every operation', async () => {
 		const desk = seedWorkspaceDesk(createWorkspaceManager())
 		const tool = createWorkspaceTool({ manager: desk.manager })
 		for (const caller of [
@@ -1919,7 +1922,7 @@ describe('createWorkspaceTool — an Agent caller selects the workspace', () => 
 })
 
 describe('createWorkspaceTool — an Agent caller`s files list bounds every operation', () => {
-	it('T.6 a path outside the list refuses with one text, whether or not a file sits there', async () => {
+	it('refuses a path outside the list with one text whether or not a file sits there', async () => {
 		const desk = seedWorkspaceDesk(createWorkspaceManager(), { returns: SECRET_SEED })
 		const tool = createWorkspaceTool({ manager: desk.manager })
 		const context = createCallerToolContext({
@@ -1949,7 +1952,7 @@ describe('createWorkspaceTool — an Agent caller`s files list bounds every oper
 		expect(desk.manager.count).toBe(2)
 	})
 
-	it('T.7 a listed path is read and written, and a write creates an absent listed path', async () => {
+	it('reads and writes a listed path and creates an absent listed path on write', async () => {
 		const desk = seedWorkspaceDesk(createWorkspaceManager(), { returns: SECRET_SEED })
 		const tool = createWorkspaceTool({ manager: desk.manager })
 		const context = createCallerToolContext({
@@ -1968,7 +1971,7 @@ describe('createWorkspaceTool — an Agent caller`s files list bounds every oper
 		expect(desk.returns.read('draft.md')).toBe(DESK_TEXT.note)
 	})
 
-	it('T.8 list returns the listed files alone', async () => {
+	it('returns only the listed files from list', async () => {
 		const desk = seedWorkspaceDesk(createWorkspaceManager(), { returns: SECRET_SEED })
 		const tool = createWorkspaceTool({ manager: desk.manager })
 		const context = createCallerToolContext({
@@ -1980,7 +1983,7 @@ describe('createWorkspaceTool — an Agent caller`s files list bounds every oper
 		])
 	})
 
-	it('T.9 search and replace stay inside the list, and a hidden file keeps its value', async () => {
+	it('keeps search and replace inside the list while leaving a hidden file unchanged', async () => {
 		const desk = seedWorkspaceDesk(createWorkspaceManager(), { returns: SECRET_SEED })
 		const tool = createWorkspaceTool({ manager: desk.manager })
 		const context = createCallerToolContext({
@@ -1998,7 +2001,7 @@ describe('createWorkspaceTool — an Agent caller`s files list bounds every oper
 		expect(desk.returns.read('notes.md')).toBe('Return noted.')
 	})
 
-	it('T.10 move needs both paths listed', async () => {
+	it('requires both paths listed for move', async () => {
 		const desk = seedWorkspaceDesk(createWorkspaceManager(), { returns: SECRET_SEED })
 		const tool = createWorkspaceTool({ manager: desk.manager })
 		const context = createCallerToolContext({
@@ -2023,7 +2026,7 @@ describe('createWorkspaceTool — an Agent caller`s files list bounds every oper
 		expect(desk.returns.read('draft.md')).toBe(DESK_TEXT.notes)
 	})
 
-	it('T.11 an empty list refuses every path and empties list, search, and replace', async () => {
+	it('refuses every path and empties list, search, and replace when the list is empty', async () => {
 		const desk = seedWorkspaceDesk(createWorkspaceManager(), { returns: SECRET_SEED })
 		const tool = createWorkspaceTool({ manager: desk.manager })
 		const context = createCallerToolContext({ workspace: desk.returns, files: [] })
@@ -2046,7 +2049,7 @@ describe('createWorkspaceTool — an Agent caller`s files list bounds every oper
 		expect(matchesFileIdentity(desk.returns.files(), files)).toBe(true)
 	})
 
-	it('T.6 a path that only resembles a listed path refuses, and the file at it keeps its value', async () => {
+	it('refuses a path that only resembles a listed path while leaving its file unchanged', async () => {
 		const desk = seedWorkspaceDesk(createWorkspaceManager(), { returns: LOOKALIKE_SEED })
 		const tool = createWorkspaceTool({ manager: desk.manager })
 		const context = createCallerToolContext({
@@ -2065,7 +2068,7 @@ describe('createWorkspaceTool — an Agent caller`s files list bounds every oper
 		expect(matchesFileIdentity(desk.returns.files(), files)).toBe(true)
 	})
 
-	it('T.8 list leaves out every file at a path that only resembles a listed one', async () => {
+	it('omits every file at a lookalike path from list', async () => {
 		const desk = seedWorkspaceDesk(createWorkspaceManager(), { returns: LOOKALIKE_SEED })
 		const tool = createWorkspaceTool({ manager: desk.manager })
 		const context = createCallerToolContext({
@@ -2077,7 +2080,7 @@ describe('createWorkspaceTool — an Agent caller`s files list bounds every oper
 		])
 	})
 
-	it('T.10 move refuses a lookalike source or target, and the files keep their values', async () => {
+	it('refuses a lookalike source or target in move while leaving the files unchanged', async () => {
 		const desk = seedWorkspaceDesk(createWorkspaceManager(), { returns: LOOKALIKE_SEED })
 		const tool = createWorkspaceTool({ manager: desk.manager })
 		const context = createCallerToolContext({
@@ -2101,7 +2104,7 @@ describe('createWorkspaceTool — an Agent caller`s files list bounds every oper
 })
 
 describe('createWorkspaceTool — under a real agent, the tool acts on the run`s workspace and files list', () => {
-	it('P.1 one conversation: after switch, write, replace, and remove change returns, and each edit renders next', async () => {
+	it('updates returns across switch, write, replace, and remove in one conversation', async () => {
 		const desk = buildAgentDesk([
 			createDeskTurn(['switch', { workspace: 'returns' }]),
 			createDeskTurn([
@@ -2138,7 +2141,7 @@ describe('createWorkspaceTool — under a real agent, the tool acts on the run`s
 		expect(renderRequestText(desk.provider.calls[3])).toContain(DESK_TEXT.closed)
 	})
 
-	it('P.2 two conversations: after A switched, B renders and writes orders, and A never reads B`s write', async () => {
+	it('isolates two conversations so B renders and writes orders while A never reads it', async () => {
 		const desk = buildAgentDesk([
 			createDeskTurn(['switch', { workspace: 'returns' }]),
 			{ content: 'A done' },
@@ -2164,7 +2167,7 @@ describe('createWorkspaceTool — under a real agent, the tool acts on the run`s
 		expect(desk.manager.active).toBe(desk.orders)
 	})
 
-	it('P.3 the run option: under workspace returns, the write lands in returns and active stays orders', async () => {
+	it('lands writes in returns under the run option while active stays orders', async () => {
 		const desk = buildAgentDesk([
 			createDeskTurn([
 				'workspace',
@@ -2179,7 +2182,7 @@ describe('createWorkspaceTool — under a real agent, the tool acts on the run`s
 		expect(renderRequestText(desk.provider.calls[1])).toContain(DESK_TEXT.note)
 	})
 
-	it('P.4 the host`s move: after manager.switch, the write lands in returns and the next request renders it', async () => {
+	it('reflects a host manager.switch in the write target and next request', async () => {
 		const desk = buildAgentDesk([
 			createDeskTurn([
 				'workspace',
@@ -2195,7 +2198,7 @@ describe('createWorkspaceTool — under a real agent, the tool acts on the run`s
 		expect(renderRequestText(desk.provider.calls[1])).toContain(DESK_TEXT.note)
 	})
 
-	it('P.5 each host execution`s context holds signal and caller, the shown instance, and no conversation id', async () => {
+	it('carries signal and caller in each host execution context without conversation id', async () => {
 		const desk = buildAgentDesk([
 			createDeskTurn(['workspace', { operation: 'read', path: 'orders.txt' }]),
 			createDeskTurn(['switch', { workspace: 'returns' }]),
@@ -2221,7 +2224,7 @@ describe('createWorkspaceTool — under a real agent, the tool acts on the run`s
 		expect(after).toBe(desk.returns)
 	})
 
-	it('P.6 the context a handler receives is the object Agent passed to the host manager', async () => {
+	it('passes the exact object Agent passed to the host manager into handler context', async () => {
 		const seen = createRecorder<readonly [ToolContext]>()
 		const desk = buildAgentDesk([createDeskTurn(['inspect', {}]), { content: 'done' }])
 		desk.tools.add(
@@ -2256,7 +2259,7 @@ describe('createWorkspaceTool — under a real agent, the tool acts on the run`s
 			),
 		},
 	])(
-		'P.7 same turn, $label: the switch succeeds, the write lands in orders, and the next request renders returns',
+		'switches and writes in orders during the same turn for $label before rendering returns next',
 		async ({ turn }) => {
 			const desk = buildAgentDesk([turn, { content: 'done' }])
 			const results = createRecorder<readonly [ToolCall, ToolResult]>()
@@ -2273,7 +2276,7 @@ describe('createWorkspaceTool — under a real agent, the tool acts on the run`s
 		},
 	)
 
-	it('P.8 the ceiling: with returns alone listed and orders active, the run renders, reads, and edits no workspace', async () => {
+	it('renders, reads, and edits no workspace when only returns is listed and orders is active', async () => {
 		const desk = buildAgentDesk(
 			[
 				createDeskTurn(
@@ -2298,7 +2301,7 @@ describe('createWorkspaceTool — under a real agent, the tool acts on the run`s
 		expect(desk.manager.count).toBe(2)
 	})
 
-	it('P.9 a hidden file stays hidden end to end', async () => {
+	it('keeps a hidden file hidden end to end', async () => {
 		const desk = buildAgentDesk(
 			[
 				createDeskTurn(['workspace', { operation: 'read', path: 'secret.md' }]),
@@ -2335,7 +2338,7 @@ describe('createWorkspaceTool — under a real agent, the tool acts on the run`s
 // ── createAgentTool — sub-agent delegation ────────────────────────────────────
 
 describe('createAgentTool — schema accept/reject through agentToolShape', () => {
-	it('a malformed call (missing/empty task) refuses through the Tool door, naming task', async () => {
+	it('refuses a malformed call (missing/empty task) through the Tool door naming task', async () => {
 		const registry = createAgentRegistry({
 			providers: { main: new ScriptedProvider([{ content: 'x' }]) },
 		})
@@ -2353,7 +2356,7 @@ describe('createAgentTool — schema accept/reject through agentToolShape', () =
 		expect(emptyTask instanceof Error ? emptyTask.message : '').toContain('task: constraint')
 	})
 
-	it('a key the shape does not declare refuses through the Tool door', async () => {
+	it('refuses a key the shape does not declare through the Tool door', async () => {
 		const registry = createAgentRegistry({
 			providers: { main: new ScriptedProvider([{ content: 'x' }]) },
 		})
@@ -2368,7 +2371,7 @@ describe('createAgentTool — schema accept/reject through agentToolShape', () =
 		])
 	})
 
-	it('a call carrying provider, tools, or system refuses as undeclared, and no sub-agent starts', async () => {
+	it('refuses a call carrying provider, tools, or system as undeclared without starting a sub-agent', async () => {
 		const main = new ScriptedProvider([{ content: 'x' }])
 		const other = new ScriptedProvider([{ content: 'y' }])
 		const registry = createAgentRegistry({
@@ -2396,7 +2399,7 @@ describe('createAgentTool — schema accept/reject through agentToolShape', () =
 		expect(other.started).toBe(0)
 	})
 
-	it('a missing options object throws a typed refusal at construction', () => {
+	it('throws a typed refusal at construction for a missing options object', () => {
 		const registry = createAgentRegistry({
 			providers: { main: new ScriptedProvider([{ content: 'x' }]) },
 		})
@@ -2408,7 +2411,7 @@ describe('createAgentTool — schema accept/reject through agentToolShape', () =
 		])
 	})
 
-	it('a depth that is not a nonnegative safe integer throws at construction', () => {
+	it('throws at construction when depth is not a nonnegative safe integer', () => {
 		const registry = createAgentRegistry({
 			providers: { main: new ScriptedProvider([{ content: 'x' }]) },
 		})
@@ -2435,7 +2438,7 @@ describe('createAgentTool — schema accept/reject through agentToolShape', () =
 		expect(createAgentTool(registry, { provider: 'main', tools: [] }).name).toBe('agent')
 	})
 
-	it('the configured authority decides the delegated tool calls, and the model cannot send its own', async () => {
+	it('decides delegated tool calls via the configured authority without model overrides', async () => {
 		const seen = createRecorder<readonly []>()
 		const provider = new ScriptedProvider([
 			{ content: '', tools: [{ id: 'call-1', name: 'search', arguments: {} }] },
@@ -2463,7 +2466,7 @@ describe('createAgentTool — schema accept/reject through agentToolShape', () =
 		expect(seen.calls).toHaveLength(1)
 	})
 
-	it('the configured authority reaches the delegated job, so an unregistered key fails the build', async () => {
+	it('forwards the configured authority to the delegated job so an unregistered key fails the build', async () => {
 		const registry = createAgentRegistry({
 			providers: { main: new ScriptedProvider([{ content: 'x' }]) },
 		})
@@ -2474,7 +2477,7 @@ describe('createAgentTool — schema accept/reject through agentToolShape', () =
 })
 
 describe('createAgentTool — depth / cycle guard', () => {
-	it('depth at the ceiling THROWS a typed DEPTH ToolboxError', async () => {
+	it('throws a typed DEPTH ToolboxError at the depth ceiling', async () => {
 		const provider = new ScriptedProvider([{ content: 'x' }])
 		const registry = createAgentRegistry({ providers: { main: provider } })
 		const tool = createAgentTool(registry, { provider: 'main', depth: AGENT_TOOL_DEPTH })
@@ -2485,7 +2488,7 @@ describe('createAgentTool — depth / cycle guard', () => {
 		expect(provider.started).toBe(0)
 	})
 
-	it('a cyclic ancestry (provider already present) THROWS a typed DEPTH ToolboxError', async () => {
+	it('throws a typed DEPTH ToolboxError for a cyclic ancestry (provider already present)', async () => {
 		const provider = new ScriptedProvider([{ content: 'x' }])
 		const registry = createAgentRegistry({ providers: { main: provider } })
 		const tool = createAgentTool(registry, { provider: 'main', ancestry: ['agent:main'] })
@@ -2510,7 +2513,7 @@ describe('createAgentTool — delegation happy-path with a real minimal registry
 		})
 	})
 
-	it('the sub-agent runs with the provider, tools, and system text the options fix', async () => {
+	it('runs the sub-agent with the provider, tools, and system text fixed in options', async () => {
 		const main = new ScriptedProvider([{ content: 'fixed' }])
 		const other = new ScriptedProvider([{ content: 'other' }])
 		const registry = createAgentRegistry({
@@ -2539,7 +2542,7 @@ describe('createAgentTool — delegation happy-path with a real minimal registry
 })
 
 describe('createAgentTool — abort fold (abort during generate settles per the agent contract)', () => {
-	it('the delegated agent genuinely runs to a settled result through the tool (no throw)', async () => {
+	it('runs the delegated agent to a settled result through the tool without throwing', async () => {
 		const provider = new ScriptedProvider([{ content: 'partial-delegate' }], { delay: 20 })
 		const registry = createAgentRegistry({ providers: { main: provider } })
 		const tool = createAgentTool(registry, { provider: 'main' })
@@ -2552,7 +2555,7 @@ describe('createAgentTool — abort fold (abort during generate settles per the 
 // ── createAgentTool conversation store ──────────────────────────────────────
 
 describe('createAgentTool — optional conversation store', () => {
-	it('a successful delegation PERSISTS the sub-agent`s conversation snapshot into the provided store', async () => {
+	it('persists the sub-agent conversation snapshot into the provided store on success', async () => {
 		const backing = createMemoryConversationStore()
 		const seen = createRecorder<readonly [string]>()
 		const provider = new ScriptedProvider([{ content: 'delegated' }])
@@ -2575,7 +2578,7 @@ describe('createAgentTool — optional conversation store', () => {
 		expect(stored).toBeDefined()
 	})
 
-	it('two delegations through the SAME store slot persist TWO distinct snapshots', async () => {
+	it('persists two distinct snapshots for two delegations through the same store slot', async () => {
 		const backing = createMemoryConversationStore()
 		const seen = createRecorder<readonly [string]>()
 		const provider = new ScriptedProvider([{ content: 'first' }, { content: 'second' }])
@@ -2597,7 +2600,7 @@ describe('createAgentTool — optional conversation store', () => {
 		expect(new Set(seen.calls.map((call) => call[0])).size).toBe(2)
 	})
 
-	it('an ABSENT store has no persistence side effects (the storeless path is unchanged)', async () => {
+	it('produces no persistence side effects when store is absent', async () => {
 		const provider = new ScriptedProvider([{ content: 'no-store-result' }])
 		const registry = createAgentRegistry({ providers: { main: provider } })
 		const tool = createAgentTool(registry, { provider: 'main' })
@@ -2605,7 +2608,7 @@ describe('createAgentTool — optional conversation store', () => {
 		expect(result).toBe('no-store-result')
 	})
 
-	it('a store failure surfaces as the tool call`s failure through the manager envelope', async () => {
+	it('surfaces a store failure as the tool call failure through the manager envelope', async () => {
 		const provider = new ScriptedProvider([{ content: 'x' }])
 		const registry = createAgentRegistry({ providers: { main: provider } })
 		const tool = createAgentTool(registry, {
@@ -2633,19 +2636,19 @@ describe('createAgentTool — optional conversation store', () => {
 // ── advertised lean summaries ────────────────────────────────────────────────
 
 describe('the workflow/workspace/agent tool factories advertise a `summary` alongside the full `description`', () => {
-	it('createWorkflowTool exposes the exact summary and keeps its full description', () => {
+	it('exposes the exact summary and keeps full description in createWorkflowTool', () => {
 		const tool = createWorkflowTool(createNestedWorkflow(), createWorkflowRunner())
 		expect(tool.summary).toBe(WORKFLOW_TOOL_SUMMARY)
 		expect(tool.description).toBe(WORKFLOW_TOOL_DESCRIPTION)
 	})
 
-	it('createWorkspaceTool exposes the exact summary and keeps its full description', () => {
+	it('exposes the exact summary and keeps full description in createWorkspaceTool', () => {
 		const tool = createWorkspaceTool()
 		expect(tool.summary).toBe(WORKSPACE_TOOL_SUMMARY)
 		expect(tool.description).toBe(WORKSPACE_TOOL_DESCRIPTION)
 	})
 
-	it('the workspace tool teaches exactly the operations its contract declares', () => {
+	it('teaches the exact operations its contract declares in the workspace tool', () => {
 		const quoted = [...WORKSPACE_TOOL_DESCRIPTION.matchAll(/"operation": "(\w+)"/g)].map(
 			(match) => match[1],
 		)
@@ -2656,7 +2659,7 @@ describe('the workflow/workspace/agent tool factories advertise a `summary` alon
 		}
 	})
 
-	it('createAgentTool exposes the exact summary and keeps its full description', () => {
+	it('exposes the exact summary and keeps full description in createAgentTool', () => {
 		const registry = createAgentRegistry({
 			providers: { main: new ScriptedProvider([{ content: 'x' }]) },
 		})
@@ -2665,7 +2668,7 @@ describe('the workflow/workspace/agent tool factories advertise a `summary` alon
 		expect(tool.description).toBeDefined()
 	})
 
-	it('a real ToolManager`s definitions() advertise the summary while tool(name).description keeps the full text', () => {
+	it('advertises the summary in ToolManager definitions while keeping full description', () => {
 		const registry = createAgentRegistry({
 			providers: { main: new ScriptedProvider([{ content: 'x' }]) },
 		})
@@ -2716,7 +2719,7 @@ describe('createDescribeTool — returns a registered tool`s full description', 
 		)
 	})
 
-	it('an unknown tool name THROWS a typed TOOL ToolboxError through the manager`s error envelope', async () => {
+	it('throws a typed TOOL ToolboxError through the manager error envelope for an unknown tool name', async () => {
 		const manager = createToolManager()
 		const describeTool = createDescribeTool(manager)
 		manager.add(describeTool)
@@ -2734,7 +2737,7 @@ describe('createDescribeTool — returns a registered tool`s full description', 
 		expect(isToolboxError(direct) ? direct.code : undefined).toBe('TOOL')
 	})
 
-	it('an unknown name lists the registered names and stays bounded', async () => {
+	it('lists the registered names and stays bounded for an unknown name', async () => {
 		const manager = createToolManager()
 		manager.add(createInferTool())
 		const describeTool = createDescribeTool(manager)
@@ -2747,14 +2750,14 @@ describe('createDescribeTool — returns a registered tool`s full description', 
 		expect(text.length).toBeLessThanOrEqual(2048)
 	})
 
-	it('a tool with no description and no summary describes as an explicit null', async () => {
+	it('describes a tool with no description and no summary as an explicit null', async () => {
 		const manager = createToolManager()
 		manager.add(createTool({ name: 'bare', execute: () => 'x' }))
 		const describeTool = createDescribeTool(manager)
 		expect(await describeTool.execute({ name: 'bare' }, createTestToolContext())).toBeNull()
 	})
 
-	it('malformed args (missing/empty name) refuse through the Tool door', async () => {
+	it('refuses malformed args (missing/empty name) through the Tool door', async () => {
 		const manager = createToolManager()
 		const describeTool = createDescribeTool(manager)
 		const missing = await readToolboxRejection(
@@ -2771,7 +2774,7 @@ describe('createDescribeTool — returns a registered tool`s full description', 
 // ── createPromptTool / createAnswerTool — the terminal ask/answer seam ───────
 
 describe('createPromptTool / createAnswerTool — the terminal ask/answer seam', () => {
-	it('ask BLOCKS then resolves when the peer answers through the answer tool', async () => {
+	it('blocks ask and resolves once the peer answers through the answer tool', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -2801,7 +2804,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 		expect(await pending).toEqual({ value: true })
 	})
 
-	it('DEADLOCK: a prompt cycle maps to a typed DEADLOCK ToolboxError', async () => {
+	it('maps a prompt cycle to a typed DEADLOCK ToolboxError', async () => {
 		const manager = createTerminalManager()
 		manager.add('a')
 		manager.add('b')
@@ -2820,7 +2823,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 		expect(isToolboxError(error) ? error.code : undefined).toBe('DEADLOCK')
 	})
 
-	it('unknown target maps to a typed TOOL ToolboxError naming the target and the broker tally', async () => {
+	it('maps an unknown target to a typed TOOL ToolboxError naming target and broker tally', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		const askTool = createPromptTool({ manager, from: 'agent' })
@@ -2832,7 +2835,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 		expect(isToolboxError(error) ? error.context?.count : undefined).toBe(1)
 	})
 
-	it('EXPIRE: an injected-timer expiry maps to a typed EXPIRE ToolboxError', async () => {
+	it('maps an injected-timer expiry to a typed EXPIRE ToolboxError', async () => {
 		const manager = createTerminalManager()
 		const timer = createTestTimer()
 		manager.add('agent')
@@ -2848,7 +2851,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 		expect(isToolboxError(error) ? error.code : undefined).toBe('EXPIRE')
 	})
 
-	it("answer tool 'pending' lists addressed prompts with from attribution", async () => {
+	it('lists addressed prompts with from attribution on answer pending', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -2877,7 +2880,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 		)
 	})
 
-	it("answer tool 'answer' applies a typed values record and resolves", async () => {
+	it('applies a typed values record and resolves on answer', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -2901,7 +2904,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 		expect(await pending).toEqual({ value: true })
 	})
 
-	it('select asks and answers end to end with a settled values record', async () => {
+	it('asks and answers a select field end to end with a settled values record', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -2922,7 +2925,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 		await expect(asked).resolves.toEqual({ value: 'x' })
 	})
 
-	it('checkbox asks and answers end to end with a settled values record', async () => {
+	it('asks and answers a checkbox field end to end with a settled values record', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -2946,7 +2949,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 		await expect(asked).resolves.toEqual({ value: ['x', 'y'] })
 	})
 
-	it('a rejected answer keeps its field errors in the typed ANSWER ToolboxError', async () => {
+	it('keeps field errors in the typed ANSWER ToolboxError for a rejected answer', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -2983,7 +2986,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 		await expect(asked).resolves.toEqual({ value: 'Ada' })
 	})
 
-	it('unknown id maps to a typed ANSWER ToolboxError', async () => {
+	it('maps an unknown id to a typed ANSWER ToolboxError', async () => {
 		const manager = createTerminalManager()
 		manager.add('reviewer')
 		const answerTool = createAnswerTool({ manager, to: 'reviewer' })
@@ -2997,7 +3000,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 		expect(isToolboxError(error) ? error.context?.reason : undefined).toBe('unknown')
 	})
 
-	it('from/to cannot be overridden by args — construction-fixed identity', async () => {
+	it('keeps construction-fixed from/to identity regardless of args', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('spoof')
@@ -3023,7 +3026,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 		)
 	})
 
-	it('a select schema with malformed choices throws a typed TOOL ToolboxError without parking', async () => {
+	it('throws a typed TOOL ToolboxError without parking for a select schema with malformed choices', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -3048,7 +3051,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 		expect(manager.pending('reviewer')).toEqual([])
 	})
 
-	it('a checkbox schema with omitted choices throws a typed TOOL ToolboxError without parking', async () => {
+	it('throws a typed TOOL ToolboxError without parking for a checkbox schema with omitted choices', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -3067,7 +3070,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 		expect(manager.pending('reviewer')).toEqual([])
 	})
 
-	it('a select schema with no enabled choices throws typed TOOL without parking', async () => {
+	it('throws typed TOOL without parking for a select schema with no enabled choices', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -3092,7 +3095,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 		expect(text).toContain('add a choice')
 	})
 
-	it('a generic non-TARGET/DEADLOCK/EXPIRE TerminalError surfaces as TOOL with the generic asking-failed message', async () => {
+	it('surfaces a generic non-TARGET/DEADLOCK/EXPIRE TerminalError as TOOL', async () => {
 		const manager = createTerminalManager()
 		manager.add('b', {
 			timer: () => {
@@ -3113,7 +3116,7 @@ describe('createPromptTool / createAnswerTool — the terminal ask/answer seam',
 // ── pressure: createPromptTool arg fuzz ──────────────────────────────────────
 
 describe('pressure: prompt-tool arg fuzz — schema-invalid args surface as typed TOOL errors, nothing parks', () => {
-	it('missing `to` refuses through the Tool door, nothing parks', async () => {
+	it('refuses a missing `to` through the Tool door without parking', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -3128,7 +3131,7 @@ describe('pressure: prompt-tool arg fuzz — schema-invalid args surface as type
 		expect(manager.pending('reviewer')).toEqual([])
 	})
 
-	it('missing `schema` refuses through the Tool door, nothing parks', async () => {
+	it('refuses a missing `schema` through the Tool door without parking', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -3141,7 +3144,7 @@ describe('pressure: prompt-tool arg fuzz — schema-invalid args surface as type
 		expect(manager.pending('reviewer')).toEqual([])
 	})
 
-	it('a malformed schema throws typed TOOL, nothing parks', async () => {
+	it('throws typed TOOL without parking for a malformed schema', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -3156,7 +3159,7 @@ describe('pressure: prompt-tool arg fuzz — schema-invalid args surface as type
 		expect(manager.pending('reviewer')).toEqual([])
 	})
 
-	it('an unknown field control throws typed TOOL, nothing parks', async () => {
+	it('throws typed TOOL without parking for an unknown field control', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -3174,7 +3177,7 @@ describe('pressure: prompt-tool arg fuzz — schema-invalid args surface as type
 		expect(manager.pending('reviewer')).toEqual([])
 	})
 
-	it('a multi-field schema parks and resolves every field in one values record', async () => {
+	it('parks a multi-field schema and resolves every field in one values record', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -3213,7 +3216,7 @@ describe('pressure: prompt-tool arg fuzz — schema-invalid args surface as type
 		expect(await pending).toEqual({ name: 'Ada', approved: true })
 	})
 
-	it('an object field label throws typed TOOL, nothing parks', async () => {
+	it('throws typed TOOL without parking for an object field label', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -3231,7 +3234,7 @@ describe('pressure: prompt-tool arg fuzz — schema-invalid args surface as type
 		expect(manager.pending('reviewer')).toEqual([])
 	})
 
-	it('a schema with duplicate field names throws typed TOOL, nothing parks', async () => {
+	it('throws typed TOOL without parking for a schema with duplicate field names', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -3278,7 +3281,7 @@ describe('pressure: prompt-tool arg fuzz — schema-invalid args surface as type
 // ── pressure: multi-agent round — ten terminals, thirty interleaved asks ────
 
 describe('pressure: multi-agent round — ten terminals, thirty interleaved asks, deadlock, expire', () => {
-	it('30 interleaved asks across a lower→upper bipartite split all resolve with form values', async () => {
+	it('resolves 30 interleaved asks across a lower-to-upper bipartite split with form values', async () => {
 		const manager = createTerminalManager()
 		buildTerminals(manager)
 		const askTools = new Map(
@@ -3336,15 +3339,16 @@ describe('pressure: multi-agent round — ten terminals, thirty interleaved asks
 			const addressed = asks.filter((ask) => ask.to === to)
 			for (const [index, entry] of listed.entries()) {
 				if (
-					entry !== null &&
-					typeof entry === 'object' &&
-					'id' in entry &&
-					typeof entry.id === 'string'
+					entry === null ||
+					typeof entry !== 'object' ||
+					!('id' in entry) ||
+					typeof entry.id !== 'string'
 				) {
-					const ask = addressed[index]
-					if (ask === undefined) throw new Error('unreachable')
-					allPending.push({ to, id: entry.id, values: ask.values })
+					throw new Error('expected pending prompt id')
 				}
+				const ask = addressed[index]
+				if (ask === undefined) throw new Error('unreachable')
+				allPending.push({ to, id: entry.id, values: ask.values })
 			}
 		}
 		expect(allPending).toHaveLength(30)
@@ -3369,7 +3373,7 @@ describe('pressure: multi-agent round — ten terminals, thirty interleaved asks
 		expect(settled).toEqual(expected)
 	})
 
-	it('a reciprocal ask between two agents surfaces DEADLOCK with the cycle path in context', async () => {
+	it('surfaces DEADLOCK with the cycle path in context for a reciprocal ask between two agents', async () => {
 		const manager = createTerminalManager()
 		buildTerminals(manager)
 		const askTools = new Map(
@@ -3395,7 +3399,7 @@ describe('pressure: multi-agent round — ten terminals, thirty interleaved asks
 		expect(Array.isArray(path) ? path : []).toEqual(expect.arrayContaining(['t0', 't1']))
 	})
 
-	it('an EXPIRE (injected-timer-driven) fires while nine other agents remain pending — surfaces typed EXPIRE only for the expired ask', async () => {
+	it('fires an injected-timer EXPIRE for the expired ask while nine other agents stay pending', async () => {
 		const timer = createTestTimer()
 		const manager = createTerminalManager()
 		manager.add('t0')
@@ -3433,7 +3437,7 @@ describe('pressure: multi-agent round — ten terminals, thirty interleaved asks
 // readonly-gate suite where a pre-existing handle is the fixture.
 
 describe('createDatabaseTool — create', () => {
-	it('happy path: mixed bare-kind and {type,optional} column specs mint a live database', async () => {
+	it('mints a live database from mixed bare-kind and {type,optional} column specs', async () => {
 		const tool = createDatabaseTool()
 		expect(tool.name).toBe(DATABASE_TOOL_NAME)
 		const result = await tool.execute(
@@ -3511,7 +3515,7 @@ describe('createDatabaseTool — create', () => {
 		])
 	})
 
-	it('does not publish a handle when real definition-store persistence rejects it', async () => {
+	it('rejects publishing a handle when real definition-store persistence rejects it', async () => {
 		const backing = createDatabase({
 			driver: createMemoryDriver(),
 			tables: { definitions: { id: stringShape(), definition: numberShape() } },
@@ -3558,7 +3562,7 @@ describe('createDatabaseTool — tables', () => {
 })
 
 describe('createDatabaseTool — get', () => {
-	it('single key resolves { row }, an array resolves { rows }, and a miss is an explicit null in either', async () => {
+	it('resolves { row } for a single key, { rows } for an array, and explicit null on miss', async () => {
 		const tool = createDatabaseTool()
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -3597,7 +3601,7 @@ describe('createDatabaseTool — get', () => {
 		expect(JSON.stringify(miss)).toBe('{"row":null}')
 	})
 
-	it('an update of an absent key reports false, an answer JSON keeps', async () => {
+	it('reports false as a JSON answer for an update of an absent key', async () => {
 		const tool = createDatabaseTool()
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -3619,7 +3623,7 @@ describe('createDatabaseTool — get', () => {
 })
 
 describe('createDatabaseTool — records (serialized query)', () => {
-	it('conditions/order/limit/offset are honored through the SERIALIZED query form', async () => {
+	it('honors conditions/order/limit/offset through the serialized query form', async () => {
 		const tool = createDatabaseTool()
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -3737,7 +3741,7 @@ describe('createDatabaseTool — aggregate', () => {
 })
 
 describe('createDatabaseTool — add', () => {
-	it('single row resolves { key }, an array resolves { keys }', async () => {
+	it('resolves { key } for a single row and { keys } for an array', async () => {
 		const tool = createDatabaseTool()
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -3767,7 +3771,7 @@ describe('createDatabaseTool — add', () => {
 		expect(many).toEqual({ keys: ['b', 'c'] })
 	})
 
-	it('a duplicate key CONFLICT re-surfaces as a typed DATABASE error with context.code CONFLICT', async () => {
+	it('re-surfaces a duplicate key CONFLICT as a typed DATABASE error with context.code CONFLICT', async () => {
 		const tool = createDatabaseTool()
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -3824,7 +3828,7 @@ describe('createDatabaseTool — set (upsert)', () => {
 })
 
 describe('createDatabaseTool — update', () => {
-	it('single key resolves { updated }, an array resolves { updated: [] }', async () => {
+	it('resolves { updated } for a single key and { updated: [] } for an array', async () => {
 		const tool = createDatabaseTool()
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -3865,7 +3869,7 @@ describe('createDatabaseTool — update', () => {
 		expect(many).toEqual({ updated: [true, true] })
 	})
 
-	it('a row that fails re-validation re-surfaces as a typed DATABASE error with context.code VALIDATION', async () => {
+	it('re-surfaces a row failing re-validation as a typed DATABASE error with context.code VALIDATION', async () => {
 		const tool = createDatabaseTool()
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -3894,7 +3898,7 @@ describe('createDatabaseTool — update', () => {
 })
 
 describe('createDatabaseTool — remove', () => {
-	it('a single key and an array key each resolve { removed } as one boolean', async () => {
+	it('resolves { removed } as one boolean for both single and array keys', async () => {
 		const tool = createDatabaseTool()
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -3961,7 +3965,7 @@ describe('createDatabaseTool — destroy', () => {
 })
 
 describe('createDatabaseTool — error paths', () => {
-	it('an unknown id (no cached handle, no store) throws a typed TOOL error', async () => {
+	it('throws a typed TOOL error for an unknown id (no cached handle, no store)', async () => {
 		const tool = createDatabaseTool()
 		const error = await readToolboxRejection(
 			tool.execute({ operation: 'tables', id: 'missing' }, createTestToolContext()),
@@ -3969,7 +3973,7 @@ describe('createDatabaseTool — error paths', () => {
 		expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
 	})
 
-	it('an unknown driver name on create throws a typed TOOL error', async () => {
+	it('throws a typed TOOL error for an unknown driver name on create', async () => {
 		const tool = createDatabaseTool()
 		const error = await readToolboxRejection(
 			tool.execute(
@@ -3980,7 +3984,7 @@ describe('createDatabaseTool — error paths', () => {
 		expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
 	})
 
-	it('a duplicate create (same id twice) throws a typed TOOL error', async () => {
+	it('throws a typed TOOL error for a duplicate create with the same id', async () => {
 		const tool = createDatabaseTool()
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -3995,7 +3999,7 @@ describe('createDatabaseTool — error paths', () => {
 		expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
 	})
 
-	it('malformed args name the operation`s own faults and keys, and an unknown operation lists every candidate', async () => {
+	it('names the operation faults and keys for malformed args and lists candidates for an unknown operation', async () => {
 		const tool = createDatabaseTool()
 		const error = await readToolboxRejection(
 			Promise.resolve().then(() => tool.execute({ operation: 'create' }, createTestToolContext())),
@@ -4021,7 +4025,7 @@ describe('createDatabaseTool — error paths', () => {
 		}
 	})
 
-	it('an unknown driver lists the registered drivers', async () => {
+	it('lists the registered drivers for an unknown driver', async () => {
 		const tool = createDatabaseTool()
 		const error = await readToolboxRejection(
 			tool.execute(
@@ -4034,7 +4038,7 @@ describe('createDatabaseTool — error paths', () => {
 		)
 	})
 
-	it('a stored row the store refuses stops create, destroy, and a read, instead of overwriting it', async () => {
+	it('stops create, destroy, and reads when a stored row is refused by the store instead of overwriting it', async () => {
 		const { store, table } = buildDatabaseStoreWithTable()
 		const held = { id: 'shop', definition: { totally: 'not a definition' } }
 		await table.set(held)
@@ -4058,7 +4062,7 @@ describe('createDatabaseTool — error paths', () => {
 		).toMatchObject({ id: 'shop' })
 	})
 
-	it('a limit that is not a positive safe integer throws at construction', () => {
+	it('throws at construction when limit is not a positive safe integer', () => {
 		for (const limit of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
 			const error = captureError(() => createDatabaseTool({ limit }))
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
@@ -4067,7 +4071,7 @@ describe('createDatabaseTool — error paths', () => {
 		expect(createDatabaseTool({ limit: 1 }).name).toBe(DATABASE_TOOL_NAME)
 	})
 
-	it('a row that fails validation on add re-surfaces as a typed DATABASE error with context.code VALIDATION', async () => {
+	it('re-surfaces a row failing validation on add as a typed DATABASE error with context.code VALIDATION', async () => {
 		const tool = createDatabaseTool()
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -4088,7 +4092,7 @@ describe('createDatabaseTool — error paths', () => {
 		expect(isToolboxError(error) ? error.context?.code : undefined).toBe('VALIDATION')
 	})
 
-	it('a write repairs no row value and names every fault', async () => {
+	it('repairs no row value on write and names every fault', async () => {
 		const tool = createDatabaseTool()
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -4116,7 +4120,7 @@ describe('createDatabaseTool — error paths', () => {
 		expect(count).toEqual({ count: 0 })
 	})
 
-	it('a query operand that does not match its column refuses as DATABASE with context.code VALIDATION', async () => {
+	it('refuses a query operand mismatched to its column as DATABASE with context.code VALIDATION', async () => {
 		const tool = createDatabaseTool()
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -4138,7 +4142,7 @@ describe('createDatabaseTool — error paths', () => {
 		expect(error instanceof Error ? error.message : '').toContain('price')
 	})
 
-	it('like folds ASCII case over % and _, and glob preserves case over * and ?', async () => {
+	it('folds ASCII case in like over % and _ while preserving case in glob over * and ?', async () => {
 		const tool = createDatabaseTool()
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -4176,7 +4180,7 @@ describe('createDatabaseTool — error paths', () => {
 })
 
 describe('createDatabaseTool — readonly gates mutations, leaves reads open', () => {
-	it('the exported frozen mutation list cannot be changed to bypass readonly', async () => {
+	it('prevents mutating the exported frozen mutation list to bypass readonly', async () => {
 		expect(Object.isFrozen(DATABASE_TOOL_MUTATIONS)).toBe(true)
 		expect(Reflect.set(DATABASE_TOOL_MUTATIONS, '1', 'tables')).toBe(false)
 		expect(Reflect.deleteProperty(DATABASE_TOOL_MUTATIONS, '1')).toBe(false)
@@ -4192,7 +4196,7 @@ describe('createDatabaseTool — readonly gates mutations, leaves reads open', (
 		expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
 	})
 
-	it('create/add/set/update/remove/destroy each throw TOOL; tables/get/records/count/aggregate still work', async () => {
+	it('throws TOOL on create/add/set/update/remove/destroy while allowing tables/get/records/count/aggregate', async () => {
 		const handle = buildItemsHandle()
 		await handle.table('items').add([{ id: 'a', name: 'x', price: 1, active: true }])
 		const tool = createDatabaseTool({ readonly: true, databases: { shop: handle } })
@@ -4280,23 +4284,14 @@ describe('createDatabaseTool — truncation & offset paging', () => {
 			createTestToolContext(),
 		)
 
-		const collected: unknown[] = []
-		for (const _ of Array.from({ length: 3 }).keys()) {
-			const result = await tool.execute(
-				{
-					operation: 'records',
-					id: 'shop',
-					table: 'items',
-					query: { order: [{ column: 'id', direction: 'ascending' }], offset: collected.length },
-				},
-				createTestToolContext(),
-			)
-			if (!isRecord(result) || !Array.isArray(result.rows)) throw new Error('unreachable')
-			expect(result.count).toBe(result.rows.length)
-			collected.push(...result.rows)
-			if (result.truncated !== true) break
-		}
-		expect(collected).toEqual([
+		const paged = await collectToolPages(tool, (offset) => ({
+			operation: 'records',
+			id: 'shop',
+			table: 'items',
+			query: { order: [{ column: 'id', direction: 'ascending' }], offset },
+		}))
+		for (const page of paged.pages) expect(page.count).toBe(page.rows.length)
+		expect(paged.rows).toEqual([
 			createItemRow('a'),
 			createItemRow('b'),
 			createItemRow('c'),
@@ -4319,7 +4314,7 @@ describe('createDatabaseTool — truncation & offset paging', () => {
 })
 
 describe('createDatabaseTool — lazy re-mint over a shared store', () => {
-	it('a second tool over the SAME store re-mints the handle; destroy through it deletes the store definition', async () => {
+	it('re-mints the handle on a second tool over the same store and deletes its definition on destroy', async () => {
 		const store = createMemoryDefinitionStore()
 		// A shared driver instance (not a fresh one per tool) so the re-minted handle reads the
 		// SAME underlying storage — proving the re-mint itself works, not that it doesn't throw.
@@ -4361,7 +4356,7 @@ describe('createDatabaseTool — timeout option threads without breaking a norma
 		}
 	})
 
-	it('a configured timeout does not interfere with an ordinary create/add/records round trip', async () => {
+	it('runs an ordinary create/add/records round trip without interference when timeout is configured', async () => {
 		const tool = createDatabaseTool({ timeout: 5_000 })
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -4382,7 +4377,7 @@ describe('createDatabaseTool — timeout option threads without breaking a norma
 })
 
 describe('pressure: createDatabaseTool — 500-row batch add, full paging, slice update, destroy', () => {
-	it('exact counts survive the round trip', async () => {
+	it('preserves exact counts across the round trip', async () => {
 		const tool = createDatabaseTool({ limit: 100 })
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -4403,22 +4398,13 @@ describe('pressure: createDatabaseTool — 500-row batch add, full paging, slice
 			expect(isRecord(added) && Array.isArray(added.keys) ? added.keys.length : 0).toBe(batchSize)
 		}
 
-		const collected: unknown[] = []
-		for (;;) {
-			const result = await tool.execute(
-				{
-					operation: 'records',
-					id: 'shop',
-					table: 'items',
-					query: { order: [{ column: 'id', direction: 'ascending' }], offset: collected.length },
-				},
-				createTestToolContext(),
-			)
-			if (!isRecord(result) || !Array.isArray(result.rows)) throw new Error('unreachable')
-			collected.push(...result.rows)
-			if (result.truncated !== true) break
-		}
-		expect(collected).toHaveLength(total)
+		const paged = await collectToolPages(tool, (offset) => ({
+			operation: 'records',
+			id: 'shop',
+			table: 'items',
+			query: { order: [{ column: 'id', direction: 'ascending' }], offset },
+		}))
+		expect(paged.rows).toHaveLength(total)
 
 		const sliceIds = Array.from({ length: 25 }, (_unused, index) => String(index).padStart(4, '0'))
 		const updated = await tool.execute(
@@ -4485,7 +4471,7 @@ describe('pressure: createDatabaseTool — 500-row batch add, full paging, slice
 // through the SAME junction (the inverse side) — enough shapes to exercise belongs/many/through.
 
 describe('createRelationTool — manager resolution', () => {
-	it('a single registered manager is used by default when the call omits `manager`', async () => {
+	it('uses the sole registered manager by default when the call omits `manager`', async () => {
 		const manager = buildRelationManager()
 		await seedAccount(manager, 'a1', 'Acme')
 		const tool = createRelationTool({ managers: { shop: manager } })
@@ -4501,7 +4487,7 @@ describe('createRelationTool — manager resolution', () => {
 		expect(isRecord(result) ? result.row : undefined).toMatchObject({ id: 'a1', name: 'Acme' })
 	})
 
-	it('an explicit `manager` selects among two registered managers', async () => {
+	it('selects among two registered managers with an explicit `manager`', async () => {
 		const shop = buildRelationManager()
 		const other = buildRelationManager()
 		await seedAccount(shop, 'a1', 'Shop Acme')
@@ -4520,7 +4506,7 @@ describe('createRelationTool — manager resolution', () => {
 		expect(isRecord(result) ? result.row : undefined).toMatchObject({ name: 'Other Acme' })
 	})
 
-	it('an unknown `manager` name throws a typed TOOL error listing the registered manager keys', async () => {
+	it('throws a typed TOOL error listing the registered manager keys for an unknown `manager` name', async () => {
 		const manager = buildRelationManager()
 		const tool = createRelationTool({ managers: { shop: manager } })
 		const error = await readToolboxRejection(
@@ -4539,7 +4525,7 @@ describe('createRelationTool — manager resolution', () => {
 		expect(isToolboxError(error) ? error.context?.managers : undefined).toEqual(['shop'])
 	})
 
-	it('two registered managers with an omitted `manager` throws a typed TOOL ambiguous error', async () => {
+	it('throws a typed TOOL ambiguous error when two managers are registered and `manager` is omitted', async () => {
 		const shop = buildRelationManager()
 		const other = buildRelationManager()
 		const tool = createRelationTool({ managers: { shop, other } })
@@ -4555,7 +4541,7 @@ describe('createRelationTool — manager resolution', () => {
 })
 
 describe('createRelationTool — model resolution', () => {
-	it('an unknown `model` name throws a typed TOOL error listing the registered model names', async () => {
+	it('throws a typed TOOL error listing the registered model names for an unknown `model` name', async () => {
 		const manager = buildRelationManager()
 		const tool = createRelationTool({ managers: { shop: manager } })
 		const error = await readToolboxRejection(
@@ -4575,7 +4561,7 @@ describe('createRelationTool — model resolution', () => {
 })
 
 describe('createRelationTool — load', () => {
-	it('a single key with a nested dot-path include round-trips the related row through its own relation', async () => {
+	it('round-trips a single key with a nested dot-path include through its own relation', async () => {
 		const manager = buildRelationManager()
 		await seedAccount(manager, 'a1', 'Acme')
 		await seedContact(manager, 'c1', 'a1', 'Wile')
@@ -4598,7 +4584,7 @@ describe('createRelationTool — load', () => {
 		expect(isRecord(account) ? account.id : undefined).toBe('a1')
 	})
 
-	it('array keys resolve positionally, a miss at an index an explicit null there', async () => {
+	it('resolves array keys positionally with an explicit null at any missed index', async () => {
 		const manager = buildRelationManager()
 		await seedAccount(manager, 'a1', 'Acme')
 		const tool = createRelationTool({ managers: { shop: manager } })
@@ -4617,7 +4603,7 @@ describe('createRelationTool — load', () => {
 		expect(rows[1]).toBeNull()
 	})
 
-	it('a single-key miss is an explicit null, which JSON keeps', async () => {
+	it('returns an explicit null preserved by JSON for a single-key miss', async () => {
 		const tool = createRelationTool({ managers: { shop: buildRelationManager() } })
 		const result = await tool.execute(
 			{ operation: 'load', model: 'accounts', key: 'ghost', include: [] },
@@ -4629,7 +4615,7 @@ describe('createRelationTool — load', () => {
 })
 
 describe('createRelationTool — find (sort / direction / offset, truncation & paging)', () => {
-	it('find repairs a lossless limit and refuses a lossy or nonnumeric limit at the Tool door', async () => {
+	it('repairs a lossless limit and refuses a lossy or nonnumeric limit at the Tool door', async () => {
 		const manager = buildRelationManager()
 		for (const id of ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']) await seedAccount(manager, id)
 		const tool = createRelationTool({ managers: { shop: manager } })
@@ -4656,7 +4642,7 @@ describe('createRelationTool — find (sort / direction / offset, truncation & p
 		}
 	})
 
-	it('sort/direction/offset are honored', async () => {
+	it('honors sort/direction/offset', async () => {
 		const manager = buildRelationManager()
 		await seedAccount(manager, 'a1', 'Alpha')
 		await seedAccount(manager, 'a2', 'Bravo')
@@ -4677,7 +4663,7 @@ describe('createRelationTool — find (sort / direction / offset, truncation & p
 		expect(rows.map((row) => (isRecord(row) ? row.name : undefined))).toEqual(['Bravo', 'Alpha'])
 	})
 
-	it('a small `limit` option reports truncated:true and count == the effective limit', async () => {
+	it('reports truncated:true and count equal to the effective limit for a small `limit` option', async () => {
 		const manager = buildRelationManager()
 		await seedAccount(manager, 'a1')
 		await seedAccount(manager, 'a2')
@@ -4691,7 +4677,7 @@ describe('createRelationTool — find (sort / direction / offset, truncation & p
 		expect(isRecord(result) ? result.count : undefined).toBe(2)
 	})
 
-	it('a limit that is not a positive safe integer throws at construction, so a negative one cannot reach a slice', async () => {
+	it('throws at construction when limit is not a positive safe integer so negative values cannot slice', async () => {
 		const managers = { shop: buildRelationManager() }
 		for (const limit of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
 			const error = captureError(() => createRelationTool({ managers, limit }))
@@ -4701,7 +4687,7 @@ describe('createRelationTool — find (sort / direction / offset, truncation & p
 		expect(createRelationTool({ managers, limit: 1 }).name).toBe(RELATION_TOOL_NAME)
 	})
 
-	it('a depth that is not a positive safe integer throws at construction, so NaN cannot lift the cap', () => {
+	it('throws at construction when depth is not a positive safe integer so NaN cannot lift the cap', () => {
 		const managers = { shop: buildRelationManager() }
 		for (const depth of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
 			const error = captureError(() => createRelationTool({ managers, depth }))
@@ -4711,28 +4697,19 @@ describe('createRelationTool — find (sort / direction / offset, truncation & p
 		expect(createRelationTool({ managers, depth: 1 }).name).toBe(RELATION_TOOL_NAME)
 	})
 
-	it('offset paging walks every row when driven by the reported truncation', async () => {
+	it('walks every row through offset paging when driven by reported truncation', async () => {
 		const manager = buildRelationManager()
 		for (const id of ['a1', 'a2', 'a3', 'a4', 'a5']) await seedAccount(manager, id)
 		const tool = createRelationTool({ managers: { shop: manager }, limit: 2 })
-		const collected: unknown[] = []
-		for (const _ of Array.from({ length: 3 }).keys()) {
-			const result = await tool.execute(
-				{
-					operation: 'find',
-					model: 'accounts',
-					include: [],
-					sort: 'id',
-					direction: 'ascending',
-					offset: collected.length,
-				},
-				createTestToolContext(),
-			)
-			if (!isRecord(result) || !Array.isArray(result.rows)) throw new Error('unreachable')
-			collected.push(...result.rows)
-			if (result.truncated !== true) break
-		}
-		expect(collected.map((row) => (isRecord(row) ? row.id : undefined))).toEqual([
+		const paged = await collectToolPages(tool, (offset) => ({
+			operation: 'find',
+			model: 'accounts',
+			include: [],
+			sort: 'id',
+			direction: 'ascending',
+			offset,
+		}))
+		expect(paged.rows.map((row) => (isRecord(row) ? row.id : undefined))).toEqual([
 			'a1',
 			'a2',
 			'a3',
@@ -4743,7 +4720,7 @@ describe('createRelationTool — find (sort / direction / offset, truncation & p
 })
 
 describe('createRelationTool — link / unlink / links round trip on a through relation', () => {
-	it('a failed unlink keeps the pair linked and a retry completes removal', async () => {
+	it('keeps the pair linked on a failed unlink and completes removal on retry', async () => {
 		const fault = new RelationError('INVALID', 'junction removal refused')
 		const database = buildRelationDatabase(undefined, new JunctionFaultDriver(fault))
 		const manager = buildRelationManager(database)
@@ -4782,7 +4759,7 @@ describe('createRelationTool — link / unlink / links round trip on a through r
 		}
 	})
 
-	it('link then unlink is reflected by a subsequent links call', async () => {
+	it('reflects link then unlink in a subsequent links call', async () => {
 		const manager = buildRelationManager()
 		await seedAccount(manager, 'a1')
 		await seedRep(manager, 'r1')
@@ -4846,12 +4823,12 @@ describe('createRelationTool — link / unlink / links round trip on a through r
 		expect(isRecord(removed) ? removed.keys : undefined).toEqual([])
 	})
 
-	it('a `links` call over the configured limit reports truncated:true and a capped count', async () => {
+	it('reports truncated:true and a capped count for a links call over the configured limit', async () => {
 		const manager = buildRelationManager()
 		await seedAccount(manager, 'a1')
 		for (const id of ['r1', 'r2', 'r3']) {
 			await seedRep(manager, id)
-			await manager.model('accounts').link('a1', 'reps', id)
+			await manager.repository('accounts').link('a1', 'reps', id)
 		}
 		const tool = createRelationTool({ managers: { shop: manager }, limit: 2 })
 		const result = await tool.execute(
@@ -4869,7 +4846,7 @@ describe('createRelationTool — link / unlink / links round trip on a through r
 })
 
 describe('createRelationTool — depth cap', () => {
-	it('an include path deeper than the configured depth throws a typed TOOL error', async () => {
+	it('throws a typed TOOL error when an include path exceeds the configured depth', async () => {
 		const manager = buildRelationManager()
 		await seedAccount(manager, 'a1')
 		const tool = createRelationTool({ managers: { shop: manager }, depth: 1 })
@@ -4889,7 +4866,7 @@ describe('createRelationTool — depth cap', () => {
 })
 
 describe('createRelationTool — error mapping (RelationError → typed RELATION)', () => {
-	it('`link` on a non-through relation surfaces context.code NOT_THROUGH', async () => {
+	it('surfaces context.code NOT_THROUGH on link for a non-through relation', async () => {
 		const manager = buildRelationManager()
 		await seedAccount(manager, 'a1')
 		await seedContact(manager, 'c1', 'a1')
@@ -4910,7 +4887,7 @@ describe('createRelationTool — error mapping (RelationError → typed RELATION
 		expect(isToolboxError(error) ? error.context?.code : undefined).toBe('NOT_THROUGH')
 	})
 
-	it('an unknown relation name surfaces context.code UNKNOWN_RELATION', async () => {
+	it('surfaces context.code UNKNOWN_RELATION for an unknown relation name', async () => {
 		const manager = buildRelationManager()
 		await seedAccount(manager, 'a1')
 		const tool = createRelationTool({ managers: { shop: manager } })
@@ -4943,7 +4920,7 @@ describe('createRelationTool — advertised name/depth/limit defaults', () => {
 })
 
 describe('pressure: createRelationTool — 200-parent seed, nested load, 50-row link/unlink cycle', () => {
-	it('nested load resolves across the full set and link/unlink counts stay exact at every step', async () => {
+	it('resolves nested load across the full set and keeps link/unlink counts exact', async () => {
 		const manager = buildRelationManager()
 		const parentCount = 200
 		for (const i of Array.from({ length: parentCount }).keys()) {
@@ -5054,7 +5031,7 @@ describe('createInferTool', () => {
 		})
 	})
 
-	it('the format toggle adds a string format only when true', async () => {
+	it('adds a string format via the format toggle only when true', async () => {
 		const tool = createInferTool()
 		const samples = [
 			{ createdAt: '2024-01-01T00:00:00.000Z' },
@@ -5076,7 +5053,7 @@ describe('createInferTool', () => {
 		})
 	})
 
-	it('the enum toggle adds an enum constraint only when true', async () => {
+	it('adds an enum constraint via the enum toggle only when true', async () => {
 		const tool = createInferTool()
 		const samples = [{ status: 'open' }, { status: 'open' }, { status: 'closed' }]
 		const withoutEnum = await tool.execute({ samples }, createTestToolContext())
@@ -5095,7 +5072,7 @@ describe('createInferTool', () => {
 		})
 	})
 
-	it('zero samples THROWS a typed TOOL ToolboxError, surfaced through the manager error envelope', async () => {
+	it('throws a typed TOOL ToolboxError through the manager error envelope for zero samples', async () => {
 		const tool = createInferTool()
 		const manager = createToolManager()
 		manager.add(tool)
@@ -5114,7 +5091,7 @@ describe('createInferTool', () => {
 		expect(direct instanceof Error ? direct.message : '').toContain('samples: constraint')
 	})
 
-	it('malformed args (missing samples) refuse through the Tool door', async () => {
+	it('refuses malformed args (missing samples) through the Tool door', async () => {
 		const tool = createInferTool()
 		const missing = await readToolboxRejection(
 			Promise.resolve().then(() => tool.execute({}, createTestToolContext())),
@@ -5129,7 +5106,7 @@ describe('createInferTool', () => {
 		expect(isToolError(wrongType) ? wrongType.code : undefined).toBe('ARGUMENTS')
 	})
 
-	it('name/description overrides are advertised on the returned ToolInterface', () => {
+	it('advertises name/description overrides on the returned ToolInterface', () => {
 		const tool = createInferTool({ name: 'schema', description: 'Custom description.' })
 		expect(tool.name).toBe('schema')
 		expect(tool.description).toBe('Custom description.')
@@ -5172,7 +5149,7 @@ describe('createInferTool', () => {
 		})
 	})
 
-	it('deep nesting and a large array sample complete without throwing', async () => {
+	it('completes deep nesting and a large array sample without throwing', async () => {
 		const tool = createInferTool()
 		const deep = { a: { b: { c: { d: { e: 'leaf' } } } } }
 		const array = Array.from({ length: 200 }, (_, i) => i)
@@ -5180,7 +5157,7 @@ describe('createInferTool', () => {
 		expect(result).toBeDefined()
 	})
 
-	it('(c1) mixed candidates: correct indexes, valid true/false/false, coercible discriminates, faults present and non-empty ONLY on non-coercible entries', async () => {
+	it('checks mixed candidates with exact indexes, coercibility, and faults only on invalid entries', async () => {
 		const tool = createInferTool()
 		const samples = [
 			{ id: 1, name: 'Ada' },
@@ -5210,7 +5187,7 @@ describe('createInferTool', () => {
 		])
 	})
 
-	it('(c2) strict-verdict pin: a candidate that WOULD coerce under a normalizing parse is still INVALID under the strict guard, yielding coercible: true with the audit fault that names why', async () => {
+	it('marks a coercible-only candidate invalid under the strict guard with coercible true and fault details', async () => {
 		const tool = createInferTool()
 		const result = await tool.execute(
 			{
@@ -5234,7 +5211,7 @@ describe('createInferTool', () => {
 		)
 	})
 
-	it('(c2c) an undeclared key on a candidate is a named fault, while the normalizing parse would drop it', async () => {
+	it('reports a named fault for an undeclared key on a candidate while normalizing parse drops it', async () => {
 		const tool = createInferTool()
 		const result = await tool.execute(
 			{ samples: [{ name: 'Ada' }], candidates: [{ name: 'Ada', extra: 1 }] },
@@ -5250,7 +5227,7 @@ describe('createInferTool', () => {
 		)
 	})
 
-	it('(c2b) non-coercible wrong-type candidate: a boolean in a string slot is invalid AND non-coercible, with non-empty faults', async () => {
+	it('marks a non-coercible wrong-type candidate invalid and non-coercible with non-empty faults', async () => {
 		const tool = createInferTool()
 		const result = await tool.execute(
 			{
@@ -5272,7 +5249,7 @@ describe('createInferTool', () => {
 		)
 	})
 
-	it('(c3) empty candidates array returns wrapped { parameters, checks: [] }, parameters deep-equal to the bare no-candidates return', async () => {
+	it('returns wrapped { parameters, checks: [] } for an empty candidates array', async () => {
 		const tool = createInferTool()
 		const samples = [{ id: 1, name: 'Ada' }]
 		const bare = await tool.execute({ samples }, createTestToolContext())
@@ -5281,7 +5258,7 @@ describe('createInferTool', () => {
 		expect(isRecord(wrapped) ? wrapped.parameters : undefined).toEqual(bare)
 	})
 
-	it('(c4) no candidates returns the bare parameters record, NOT a { parameters, checks } wrapper', async () => {
+	it('returns the bare parameters record when candidates are omitted', async () => {
 		const tool = createInferTool()
 		const result = await tool.execute(
 			{ samples: [{ id: 1, name: 'Ada' }] },
@@ -5296,7 +5273,7 @@ describe('createInferTool', () => {
 		})
 	})
 
-	it('(c5) bare-value samples check candidates against the RAW string schema, not a value-wrapped object', async () => {
+	it('checks candidates against the raw string schema for bare-value samples', async () => {
 		const tool = createInferTool()
 		const result = await tool.execute(
 			{ samples: ['a', 'b'], candidates: ['x', 7] },
@@ -5319,7 +5296,7 @@ describe('createInferTool', () => {
 		])
 	})
 
-	it('(c6) enum:true rejects an out-of-enum candidate and accepts an in-enum one; format:true never asserts format on a check', async () => {
+	it('rejects out-of-enum candidates when enum is true while ignoring format on checks', async () => {
 		const tool = createInferTool()
 		const enumResult = await tool.execute(
 			{
@@ -5353,7 +5330,7 @@ describe('createInferTool', () => {
 		])
 	})
 
-	it('(c7) hostile candidates complete without an unhandled throw escaping to the manager', async () => {
+	it('completes hostile candidates without an unhandled throw escaping to the manager', async () => {
 		const tool = createInferTool()
 		const manager = createToolManager()
 		manager.add(tool)
@@ -5394,7 +5371,7 @@ describe('createInferTool', () => {
 		expect(proxyResult.error).toBeDefined()
 	})
 
-	it('(c8) malformed candidates arg (not an array) refuses through the Tool door and the manager envelope', async () => {
+	it('refuses a non-array candidates arg through the Tool door and manager envelope', async () => {
 		const tool = createInferTool()
 		const manager = createToolManager()
 		manager.add(tool)
@@ -5436,7 +5413,7 @@ describe('createEndpointTool', () => {
 		})
 	})
 
-	it('strict: false PASSTHROUGH: the handler receives the model-supplied args EXACTLY (same reference), even when they diverge from the inferred schema', async () => {
+	it('passes model-supplied args verbatim by reference when strict is false', async () => {
 		const received = new ToolboxValue<unknown>(undefined)
 		const tool = createEndpointTool(
 			{
@@ -5457,7 +5434,7 @@ describe('createEndpointTool', () => {
 
 	// The door forwards the execution context on one path and is off on the other, so each path owns
 	// its own proof and a fix to one cannot cover the other.
-	it('default validation FORWARDS the execution context: a handler on the contract-parsed path observes the caller cancellation', async () => {
+	it('forwards execution context cancellation on the contract-parsed path', async () => {
 		const tool = createEndpointTool({
 			name: 'watchUser',
 			description: 'Waits until the caller stops waiting.',
@@ -5473,7 +5450,7 @@ describe('createEndpointTool', () => {
 		expect(await running).toBe('observed')
 	})
 
-	it('strict: false FORWARDS the execution context: a handler on the raw-passthrough path observes the caller cancellation', async () => {
+	it('forwards execution context cancellation on the strict:false raw-passthrough path', async () => {
 		const tool = createEndpointTool(
 			{
 				name: 'watchUser',
@@ -5492,7 +5469,7 @@ describe('createEndpointTool', () => {
 		expect(await running).toBe('observed')
 	})
 
-	it('default validation COERCES a scalar to its inferred type before the handler runs', async () => {
+	it('coerces a scalar to its inferred type under default validation before running handler', async () => {
 		const received = new ToolboxValue<unknown>(undefined)
 		const tool = createEndpointTool({
 			name: 'lookupUser',
@@ -5510,7 +5487,7 @@ describe('createEndpointTool', () => {
 		expect(received.value).toEqual({ id: '7', name: 'x' })
 	})
 
-	it('a nonconforming call refuses through the Tool door, carrying its faults', async () => {
+	it('refuses a nonconforming call through the Tool door carrying its faults', async () => {
 		const tool = createEndpointTool({
 			name: 'lookupUser',
 			description: 'Look up a user by id.',
@@ -5531,7 +5508,7 @@ describe('createEndpointTool', () => {
 		])
 	})
 
-	it('a sync handler result flows back as the manager value', async () => {
+	it('returns a sync handler result as the manager value', async () => {
 		const tool = createEndpointTool({
 			name: 'add',
 			description: 'Adds two numbers.',
@@ -5549,7 +5526,7 @@ describe('createEndpointTool', () => {
 		expect(result.value).toBe(7)
 	})
 
-	it('an async handler result flows back as the manager value', async () => {
+	it('returns an async handler result as the manager value', async () => {
 		const tool = createEndpointTool({
 			name: 'fetchUser',
 			description: 'Fetches a user by id.',
@@ -5570,7 +5547,7 @@ describe('createEndpointTool', () => {
 		expect(result.value).toEqual({ id: '1', name: 'Ada' })
 	})
 
-	it('a handler throwing surfaces exactly once through the manager error envelope, never double-wrapped', async () => {
+	it('surfaces a handler throw once through the manager error envelope', async () => {
 		const tool = createEndpointTool({
 			name: 'boom',
 			description: 'Always fails.',
@@ -5587,7 +5564,7 @@ describe('createEndpointTool', () => {
 		expect(result.error.split('endpoint failure').length).toBe(2)
 	})
 
-	it('an async handler rejecting surfaces exactly once through the manager error envelope, never double-wrapped', async () => {
+	it('surfaces an async handler rejection once through the manager error envelope', async () => {
 		const tool = createEndpointTool({
 			name: 'asyncBoom',
 			description: 'Always rejects.',
@@ -5605,7 +5582,7 @@ describe('createEndpointTool', () => {
 		expect(result.error.split('async endpoint failure').length).toBe(2)
 	})
 
-	it('empty samples THROWS a typed TOOL ToolboxError at construction', () => {
+	it('throws a typed TOOL ToolboxError at construction for empty samples', () => {
 		const caught = captureError(() => {
 			createEndpointTool({
 				name: 'empty',
@@ -5618,7 +5595,7 @@ describe('createEndpointTool', () => {
 		expect(isToolboxError(caught) ? caught.code : undefined).toBe('TOOL')
 	})
 
-	it('format/enum options change the advertised parameters', () => {
+	it('changes the advertised parameters with format and enum options', () => {
 		const samples = [{ status: 'open' }, { status: 'open' }, { status: 'closed' }]
 		const withoutEnum = createEndpointTool({
 			name: 'status',
@@ -5655,7 +5632,7 @@ describe('createEndpointTool', () => {
 		expect(tool.description).toBe('A custom endpoint.')
 	})
 
-	it('non-object root samples (bare strings) advertise a value-wrapped root', () => {
+	it('advertises a value-wrapped root for non-object root samples', () => {
 		const tool = createEndpointTool({
 			name: 'text',
 			description: 'Bare string samples.',
@@ -5670,7 +5647,7 @@ describe('createEndpointTool', () => {
 		})
 	})
 
-	it('non-object root samples (bare strings), strict: false: the handler receives raw args unchecked', async () => {
+	it('passes raw args unchecked for bare-string samples when strict is false', async () => {
 		const received = new ToolboxValue<unknown>(undefined)
 		const tool = createEndpointTool(
 			{
@@ -5691,7 +5668,7 @@ describe('createEndpointTool', () => {
 
 	// ── default validation (v1–v8) ──────────────────────────────────────────
 
-	it('(v1) conforming args parse and reach the handler as a record deep-equal to the sent args', async () => {
+	it('parses conforming args and passes a deep-equal record to the handler', async () => {
 		const received = new ToolboxValue<unknown>(undefined)
 		const tool = createEndpointTool({
 			name: 'lookupUser',
@@ -5711,7 +5688,7 @@ describe('createEndpointTool', () => {
 		expect(received.value).toEqual(args)
 	})
 
-	it('(v2) nonconforming args (wrong property type) reject through the manager error envelope exactly once; construction never throws', async () => {
+	it('rejects nonconforming args through the manager error envelope once without throwing at construction', async () => {
 		const tool = createEndpointTool({
 			name: 'lookupUser',
 			description: 'Look up a user by id.',
@@ -5732,7 +5709,7 @@ describe('createEndpointTool', () => {
 		expect(result.error.split('id: type').length).toBe(2)
 	})
 
-	it('(v3) missing required key is rejected; an extra key against a closed inferred schema refuses before the handler by default, passed through raw under strict: false', async () => {
+	it('rejects missing required or extra keys by default while passing extra keys when strict is false', async () => {
 		// The door refuses what the closed inferred schema does not declare, where `parse` alone would
 		// strip it, so the handler never reads a call with the key silently gone; only `strict: false`
 		// passes it through raw.
@@ -5780,7 +5757,7 @@ describe('createEndpointTool', () => {
 		expect(received.value).toEqual({ id: '1', name: 'Ada', extra: true })
 	})
 
-	it('(v4) enum enforcement: an { enum: true } endpoint over repeated literal samples rejects an out-of-enum value and accepts an in-enum one', async () => {
+	it('enforces enum membership when enum is true', async () => {
 		const samples = [{ status: 'open' }, { status: 'open' }, { status: 'closed' }]
 		const received = new ToolboxValue<unknown>(undefined)
 		const tool = createEndpointTool(
@@ -5805,7 +5782,7 @@ describe('createEndpointTool', () => {
 		expect(text).toContain('send one of "closed", "open"')
 	})
 
-	it('(v5) format is NOT enforced: a { format: true } endpoint over email-shaped samples still accepts a non-email string', async () => {
+	it('never enforces format on { format: true } endpoints', async () => {
 		const received = new ToolboxValue<unknown>(undefined)
 		const tool = createEndpointTool(
 			{
@@ -5823,7 +5800,7 @@ describe('createEndpointTool', () => {
 		expect(received.value).toEqual({ email: 'not-an-email' })
 	})
 
-	it('(v6) value-wrap enforcement: bare-string samples under default validation accept { value: string } and reject { value: boolean }', async () => {
+	it('accepts { value: string } and rejects { value: boolean } for bare-string samples', async () => {
 		const received = new ToolboxValue<unknown>(undefined)
 		const tool = createEndpointTool({
 			name: 'text',
@@ -5843,7 +5820,7 @@ describe('createEndpointTool', () => {
 		expect(isToolError(caught) ? caught.code : undefined).toBe('ARGUMENTS')
 	})
 
-	it("(v7) hostile args: a __proto__-carrying JSON.parse'd object refuses without polluting, and a throwing-getter Proxy refuses through the manager, never an unhandled throw", async () => {
+	it('refuses hostile args without prototype pollution or unhandled throws', async () => {
 		const tool = createEndpointTool({
 			name: 'lookupUser',
 			description: 'Look up a user by id.',
@@ -5880,7 +5857,7 @@ describe('createEndpointTool', () => {
 		expect(proxyResult.error).toBeDefined()
 	})
 
-	it('many executes with identical args return identical results', async () => {
+	it('returns identical results across repeated executions with identical args', async () => {
 		const samples = Array.from({ length: 50 }, (_, i) => ({ id: String(i), name: `user-${i}` }))
 		const tool = createEndpointTool({
 			name: 'lookupUser',
@@ -5902,7 +5879,7 @@ describe('createEndpointTool', () => {
 // ── refusal text — what a model reads must say what to send ──────────────────
 
 describe('a refusal a model reads names what to send', () => {
-	it('the terminal tools name the terminal, the form, and the fields to correct', async () => {
+	it('names the terminal, the form, and the fields to correct in terminal tool refusals', async () => {
 		const manager = createTerminalManager()
 		manager.add('agent')
 		manager.add('reviewer')
@@ -5968,7 +5945,7 @@ describe('a refusal a model reads names what to send', () => {
 		await asked
 	})
 
-	it('the unknown-terminal candidates stay bounded, and an empty manager says so', async () => {
+	it('bounds unknown-terminal candidates and reports an empty manager', async () => {
 		const crowded = createTerminalManager()
 		crowded.add('agent')
 		for (const index of Array.from({ length: 30 }).keys()) {
@@ -5996,7 +5973,7 @@ describe('a refusal a model reads names what to send', () => {
 		)
 	})
 
-	it('a long registered tool name is encoded and capped in the describe refusal', async () => {
+	it('encodes and caps a long registered tool name in the describe refusal', async () => {
 		const manager = createToolManager()
 		const long = `${'n'.repeat(3000)}\nfake line`
 		manager.add(createTool({ name: long, execute: () => 'x' }))
@@ -6013,7 +5990,7 @@ describe('a refusal a model reads names what to send', () => {
 		expect(text).toContain('more')
 	})
 
-	it('upstream text a tool translates is capped: a long table, key, and relation name', async () => {
+	it('caps translated upstream text for long table, key, and relation names', async () => {
 		const database = createDatabaseTool()
 		await database.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -6064,7 +6041,7 @@ describe('a refusal a model reads names what to send', () => {
 		expect((underneath instanceof Error ? underneath.message : '').length).toBeLessThanOrEqual(2048)
 	})
 
-	it('a wrapped definition with many undeclared keys stays capped at the strict gate', async () => {
+	it('caps a wrapped definition with many undeclared keys at the strict gate', async () => {
 		// The key length sets how close the report's last kept line lands to the report's own limit.
 		for (const padding of Array.from({ length: 60 }, (_, index) => 'k'.repeat(index))) {
 			const definition = Object.fromEntries([
@@ -6083,7 +6060,7 @@ describe('a refusal a model reads names what to send', () => {
 		}
 	})
 
-	it('the relation tool lists the managers and models, and states what an include path holds', async () => {
+	it('lists the managers and models and states what an include path holds in the relation tool', async () => {
 		const tool = createRelationTool({ managers: { shop: buildRelationManager() } })
 		const manager = await readToolboxRejection(
 			tool.execute(
@@ -6123,7 +6100,7 @@ describe('a refusal a model reads names what to send', () => {
 		)
 	})
 
-	it('the database tool names the id and the operations a readonly tool takes', async () => {
+	it('names the id and the operations a readonly database tool accepts', async () => {
 		const tool = createDatabaseTool()
 		await tool.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },
@@ -6149,7 +6126,7 @@ describe('a refusal a model reads names what to send', () => {
 		)
 	})
 
-	it('the agent tool says what to do past the depth bound and on a cycle', async () => {
+	it('states what to do past the depth bound and on a cycle in the agent tool', async () => {
 		const registry = createAgentRegistry({
 			providers: { main: new ScriptedProvider([{ content: 'x' }]) },
 		})
@@ -6171,7 +6148,7 @@ describe('a refusal a model reads names what to send', () => {
 		expect(text).not.toContain('send another provider')
 	})
 
-	it('the workflow tool says what to do past the depth bound', async () => {
+	it('states what to do past the depth bound in the workflow tool', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow(), createWorkflowRunner(), {
 			lineage: buildToolLineageFixture(MAX_WORKFLOW_CHAIN + 1),
 		})

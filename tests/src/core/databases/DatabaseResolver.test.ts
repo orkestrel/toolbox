@@ -72,7 +72,7 @@ describe('DatabaseResolver', () => {
 		expect(caught instanceof Error ? caught.message : '').toContain('"operation": "create"')
 	})
 
-	it('a stored row the store refuses stops the resolve instead of reading as an unknown database', async () => {
+	it('stops resolution when a stored row is refused by the store instead of reading as unknown', async () => {
 		const { store, table } = buildDatabaseStoreWithTable()
 		await table.set({ id: 'shop', definition: { totally: 'not a definition' } })
 		const resolver = new DatabaseResolver(
@@ -88,7 +88,7 @@ describe('DatabaseResolver', () => {
 		expect(isToolboxError(caught) ? caught.code : undefined).toBe('DATABASE')
 	})
 
-	it('a stored definition naming an unregistered driver lists the registered ones', async () => {
+	it('lists the registered drivers when a stored definition names an unregistered driver', async () => {
 		const { store } = buildDatabaseStoreWithTable()
 		await store.set({ id: 'shop', driver: 'sqlite', tables: {} })
 		const resolver = new DatabaseResolver(

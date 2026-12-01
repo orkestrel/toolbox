@@ -63,7 +63,7 @@ leaving this guide set.
 
 [`relation.md`](relation.md) is a byte-identical mirror of the guide
 for `@orkestrel/relation` — a runtime dependency, the declarative ORM layer
-(`RelationManagerInterface`, `ModelInterface`, `Include`) `createRelationTool`
+(`RelationManagerInterface`, `RepositoryInterface`, `Include`) `createRelationTool`
 wraps. It documents **that package's** surface, not anything sourced in this
 repo; it is kept here for the same reason.
 

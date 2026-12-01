@@ -22,11 +22,22 @@ import {
 	rawShape,
 } from '@orkestrel/contract'
 import type { FieldControl, FormSchema, FormValues } from '@orkestrel/form'
-import type { RecorderInterface } from '@orkestrel/test'
+import type { MatrixCase, MatrixValue, RecorderInterface } from '@orkestrel/test'
 import type { RelationManagerInterface } from '@orkestrel/relation'
 import { belongsTo, createRelationManager, hasMany, hasThrough } from '@orkestrel/relation'
-import { createToolManager, ToolManager } from '@orkestrel/tool'
-import { WORKFLOW_TOOL_NAME, DatabaseDefinitionStore, createWorkspaceTool } from '@src/core'
+import { createToolManager, isToolError, ToolManager } from '@orkestrel/tool'
+import {
+	createDatabaseTool,
+	createMemoryDefinitionStore,
+	createWorkflowTool,
+	createWorkspaceTool,
+	DatabaseDefinitionStore,
+	isToolboxError,
+	MAX_WORKFLOW_CHAIN,
+	tagAgent,
+	tagWorkflow,
+	WORKFLOW_TOOL_NAME,
+} from '@src/core'
 import type {
 	AgentInterface,
 	AgentResult,
@@ -44,14 +55,20 @@ import type {
 	OperationOptions,
 } from '@orkestrel/database'
 import type {
-	createWorkflowTool,
 	DatabaseDefinition,
 	DatabaseDefinitionRow,
 	DefinitionStoreInterface,
+	TableSpec,
 } from '@src/core'
 import type { JSONRecord } from '@orkestrel/contract'
 import type { TimerHandler, TerminalManagerInterface } from '@orkestrel/terminal'
-import type { ToolCall, ToolContext, ToolDefinition, ToolResult } from '@orkestrel/tool'
+import type {
+	ToolCall,
+	ToolContext,
+	ToolDefinition,
+	ToolInterface,
+	ToolResult,
+} from '@orkestrel/tool'
 import type {
 	WorkflowDefinition,
 	WorkflowRegistry,
@@ -67,8 +84,13 @@ import type {
 	WorkspaceInterface,
 	WorkspaceManagerInterface,
 } from '@orkestrel/workspace'
-import { createBinaryContent, createFile, createTextContent } from '@orkestrel/workspace'
-import { waitForDelay } from '@orkestrel/test'
+import {
+	createBinaryContent,
+	createFile,
+	createTextContent,
+	createWorkspaceManager,
+} from '@orkestrel/workspace'
+import { filterMatrixDistinct, waitForDelay } from '@orkestrel/test'
 
 /**
  * Creates an empty live memory database for core integration tests.
@@ -745,7 +767,7 @@ export async function seedAccount(
 	id: string,
 	name = `account-${id}`,
 ): Promise<void> {
-	await manager.model('accounts').table.set({ id, name })
+	await manager.repository('accounts').table.set({ id, name })
 }
 
 export async function seedContact(
@@ -754,7 +776,7 @@ export async function seedContact(
 	accountId: string,
 	name = `contact-${id}`,
 ): Promise<void> {
-	await manager.model('contacts').table.set({ id, name, accountId })
+	await manager.repository('contacts').table.set({ id, name, accountId })
 }
 
 export async function seedRep(
@@ -762,7 +784,7 @@ export async function seedRep(
 	id: string,
 	name = `rep-${id}`,
 ): Promise<void> {
-	await manager.model('reps').table.set({ id, name })
+	await manager.repository('reps').table.set({ id, name })
 }
 
 export const revokedWorkflowArguments = Proxy.revocable<Record<string, unknown>>({}, {})
@@ -1332,4 +1354,389 @@ export function buildInheritedCallers(workspace: WorkspaceInterface): readonly o
 			},
 		}),
 	]
+}
+
+/** Holds one paginated slice returned by a toolbox query operation. */
+export interface ToolPageResult {
+	readonly rows: readonly unknown[]
+	readonly count?: unknown
+	readonly truncated?: boolean
+}
+
+/** Collects every page from a truncated offset-paged tool by recursing on `truncated: true`. */
+export async function collectToolPages(
+	tool: ToolInterface,
+	buildInput: (offset: number) => JSONRecord,
+	context: ToolContext = createTestToolContext(),
+	pages: readonly ToolPageResult[] = [],
+	collected: readonly unknown[] = [],
+): Promise<{ readonly pages: readonly ToolPageResult[]; readonly rows: readonly unknown[] }> {
+	const result = await tool.execute(buildInput(collected.length), context)
+	if (!isRecord(result) || !Array.isArray(result.rows)) throw new Error('unreachable')
+	const page: ToolPageResult = {
+		rows: result.rows,
+		count: result.count,
+		truncated: result.truncated === true,
+	}
+	const nextPages = [...pages, page]
+	const nextRows = [...collected, ...result.rows]
+	if (page.truncated === true) {
+		return collectToolPages(tool, buildInput, context, nextPages, nextRows)
+	}
+	return { pages: nextPages, rows: nextRows }
+}
+
+/** Enumerates condition axes for the `workspace-dispatch` decision matrix. */
+export const WORKSPACE_DISPATCH_AXES = Object.freeze({
+	caller: Object.freeze([
+		'direct',
+		'validWorkspace',
+		'noWorkspace',
+		'foreignCaller',
+		'malformedCaller',
+	]),
+	active: Object.freeze(['present', 'absent']),
+	path: Object.freeze(['listed', 'unlisted', 'pathless']),
+	operation: Object.freeze([
+		'pathlessRead',
+		'pathlessMutate',
+		'pathRead',
+		'createWrite',
+		'pathMutate',
+	]),
+})
+
+/** Maps prose concepts in `workspace-dispatch.md` to condition columns that ground them. */
+export const WORKSPACE_DISPATCH_SPOKEN_RULES: ReadonlyArray<
+	readonly [pattern: RegExp, fields: readonly string[]]
+> = Object.freeze([
+	[/\bmalformedCaller\b/u, ['caller']],
+	[/\bforeignCaller\b/u, ['caller']],
+	[/\bnoWorkspace\b/u, ['caller']],
+	[/\bvalidWorkspace\b/u, ['caller']],
+	[/\bunlisted\b/u, ['path']],
+])
+
+/** Exercises `createWorkspaceTool` across `(caller, active, path, operation)` cells and collects observed `MatrixCase` entries. */
+export async function collectWorkspaceDispatchCases(): Promise<readonly MatrixCase[]> {
+	const cases: MatrixCase[] = []
+	for (const callerKind of WORKSPACE_DISPATCH_AXES.caller) {
+		for (const activeKind of WORKSPACE_DISPATCH_AXES.active) {
+			if (callerKind !== 'direct' && activeKind === 'absent') continue
+			for (const pathKind of WORKSPACE_DISPATCH_AXES.path) {
+				if (callerKind === 'direct' && pathKind === 'unlisted') continue
+				for (const operationKind of WORKSPACE_DISPATCH_AXES.operation) {
+					const isPathlessOp =
+						operationKind === 'pathlessRead' || operationKind === 'pathlessMutate'
+					if (isPathlessOp && pathKind !== 'pathless') continue
+					if (!isPathlessOp && pathKind === 'pathless') continue
+					const manager = createWorkspaceManager()
+					const owned = activeKind === 'present' ? manager.add({ id: 'owned' }) : undefined
+					if (owned !== undefined) owned.write('notes.md', 'old text')
+					const callerWorkspace =
+						callerKind === 'validWorkspace'
+							? (owned ?? manager.add({ id: 'owned' }))
+							: callerKind === 'foreignCaller'
+								? createWorkspaceManager().add({ id: 'foreign' })
+								: undefined
+					const callerValue =
+						callerKind === 'direct'
+							? undefined
+							: callerKind === 'malformedCaller'
+								? { workspace: 'bad' }
+								: {
+										workspace: callerWorkspace,
+										files: pathKind === 'unlisted' ? ['allowed.md'] : undefined,
+									}
+					const tool = createWorkspaceTool({ manager })
+					const pathArg = pathKind === 'unlisted' ? 'secret.md' : 'notes.md'
+					const input: JSONRecord =
+						operationKind === 'pathlessRead'
+							? { operation: 'list' }
+							: operationKind === 'pathlessMutate'
+								? { operation: 'replace', query: 'old', replacement: 'new' }
+								: operationKind === 'pathRead'
+									? { operation: 'read', path: pathArg }
+									: operationKind === 'createWrite'
+										? { operation: 'write', path: pathArg, content: 'updated' }
+										: { operation: 'remove', path: pathArg }
+					const hadActive = manager.active !== undefined
+					const outcome = await attemptWorkspaceDispatch(
+						tool,
+						input,
+						createCallerToolContext(callerValue),
+						operationKind,
+						hadActive,
+						manager,
+					)
+					cases.push({
+						label: `${callerKind}-${activeKind}-${pathKind}-${operationKind}`,
+						subject: {
+							caller: callerKind,
+							active: activeKind,
+							path: pathKind,
+							operation: operationKind,
+						},
+						observed: outcome,
+					})
+				}
+			}
+		}
+	}
+	return filterMatrixDistinct(cases)
+}
+
+async function attemptWorkspaceDispatch(
+	tool: ToolInterface,
+	input: JSONRecord,
+	context: ToolContext,
+	operationKind: string,
+	hadActive: boolean,
+	manager: WorkspaceManagerInterface,
+): Promise<Readonly<Record<string, MatrixValue>>> {
+	try {
+		const result = await tool.execute(input, context)
+		if (operationKind === 'pathlessRead') {
+			return {
+				admitted: 'yes',
+				behavior: Array.isArray(result) && result.length === 0 ? 'empty' : 'reads',
+				error: 'ok',
+			}
+		}
+		if (operationKind === 'pathRead') {
+			return {
+				admitted: 'yes',
+				behavior: result === null ? 'empty' : 'reads',
+				error: 'ok',
+			}
+		}
+		if (operationKind === 'createWrite' && !hadActive && manager.active !== undefined) {
+			return { admitted: 'yes', behavior: 'createsDefault', error: 'ok' }
+		}
+		return { admitted: 'yes', behavior: 'mutates', error: 'ok' }
+	} catch (error) {
+		return {
+			admitted: 'no',
+			behavior: 'refuses',
+			error: isToolboxError(error) ? error.code : 'UNKNOWN',
+		}
+	}
+}
+
+/** Enumerates condition axes for the `database-dispatch` decision matrix. */
+export const DATABASE_DISPATCH_AXES = Object.freeze({
+	readonly: Object.freeze(['on', 'off']),
+	operation: Object.freeze(['create', 'read', 'write', 'destroy']),
+	location: Object.freeze(['cached', 'stored', 'missing']),
+	driver: Object.freeze(['known', 'unknown']),
+})
+
+/** Maps prose concepts in `database-dispatch.md` to condition columns that ground them. */
+export const DATABASE_DISPATCH_SPOKEN_RULES: ReadonlyArray<
+	readonly [pattern: RegExp, fields: readonly string[]]
+> = Object.freeze([
+	[/\breadonly\b/u, ['readonly']],
+	[/\bunknown`?\s+driver\b/u, ['driver']],
+	[/\bcached\b/u, ['location']],
+	[/\bstored\b/u, ['location']],
+	[/\bmissing\b/u, ['location']],
+])
+
+/** Exercises `createDatabaseTool` across `(readonly, operation, location, driver)` cells and collects observed `MatrixCase` entries. */
+export async function collectDatabaseDispatchCases(): Promise<readonly MatrixCase[]> {
+	const cases: MatrixCase[] = []
+	for (const readonlyMode of DATABASE_DISPATCH_AXES.readonly) {
+		for (const operationKind of DATABASE_DISPATCH_AXES.operation) {
+			for (const locationKind of DATABASE_DISPATCH_AXES.location) {
+				for (const driverKind of DATABASE_DISPATCH_AXES.driver) {
+					const store = createMemoryDefinitionStore()
+					const tables: TableSpec = {
+						items: { columns: { id: 'string', name: 'string' } },
+					}
+					const cachedDb = createDatabase({
+						driver: createMemoryDriver(),
+						tables: { items: { id: stringShape(), name: stringShape() } },
+					})
+					if (locationKind === 'stored') {
+						await store.set({
+							id: 'shop',
+							driver: driverKind === 'known' ? 'memory' : 'ghost',
+							tables,
+						})
+					}
+					const tool = createDatabaseTool({
+						readonly: readonlyMode === 'on',
+						store,
+						...(locationKind === 'cached' ? { databases: { shop: cachedDb } } : {}),
+						drivers: { memory: createMemoryDriver },
+					})
+					const input: JSONRecord =
+						operationKind === 'create'
+							? {
+									operation: 'create',
+									id: 'shop',
+									driver: driverKind === 'known' ? 'memory' : 'ghost',
+									tables: { items: { columns: { id: 'string', name: 'string' } } },
+								}
+							: operationKind === 'read'
+								? { operation: 'tables', id: 'shop' }
+								: operationKind === 'write'
+									? {
+											operation: 'add',
+											id: 'shop',
+											table: 'items',
+											row: { id: 'a', name: 'Item a' },
+										}
+									: { operation: 'destroy', id: 'shop' }
+					const observed = await attemptDatabaseDispatch(tool, input, operationKind, locationKind)
+					cases.push({
+						label: `${readonlyMode}-${operationKind}-${locationKind}-${driverKind}`,
+						subject: {
+							readonly: readonlyMode,
+							operation: operationKind,
+							location: locationKind,
+							driver: driverKind,
+						},
+						observed,
+					})
+				}
+			}
+		}
+	}
+	return filterMatrixDistinct(cases)
+}
+
+async function attemptDatabaseDispatch(
+	tool: ToolInterface,
+	input: JSONRecord,
+	operationKind: string,
+	locationKind: string,
+): Promise<Readonly<Record<string, MatrixValue>>> {
+	try {
+		const result = await tool.execute(input, createTestToolContext())
+		if (operationKind === 'create') {
+			return { admitted: 'yes', outcome: 'created', error: 'ok' }
+		}
+		if (operationKind === 'destroy') {
+			return {
+				admitted: 'yes',
+				outcome: isRecord(result) && result.destroyed === true ? 'destroyed' : 'missing',
+				error: 'ok',
+			}
+		}
+		return {
+			admitted: 'yes',
+			outcome: locationKind === 'stored' ? 'hydrates' : 'executes',
+			error: 'ok',
+		}
+	} catch (error) {
+		return {
+			admitted: 'no',
+			outcome: 'refuses',
+			error: isToolboxError(error) ? error.code : 'UNKNOWN',
+		}
+	}
+}
+
+/** Enumerates condition axes for the `workflow-lineage` decision matrix. */
+export const WORKFLOW_LINEAGE_AXES = Object.freeze({
+	form: Object.freeze(['empty', 'steps', 'phases', 'malformed']),
+	soundness: Object.freeze(['valid', 'invalid']),
+	cycle: Object.freeze(['clear', 'ancestor']),
+	depth: Object.freeze(['within', 'exceeds']),
+})
+
+/** Maps prose concepts in `workflow-lineage.md` to condition columns that ground them. */
+export const WORKFLOW_LINEAGE_SPOKEN_RULES: ReadonlyArray<
+	readonly [pattern: RegExp, fields: readonly string[]]
+> = Object.freeze([
+	[/\bmalformed\b/u, ['form']],
+	[/\binvalid\b/u, ['soundness']],
+	[/\bancestor\b/u, ['cycle']],
+	[/\bexceeds\b/u, ['depth']],
+	[/\bwithin\b/u, ['depth']],
+])
+
+/** Exercises `createWorkflowTool` across `(form, soundness, cycle, depth)` cells and collects observed `MatrixCase` entries. */
+export async function collectWorkflowLineageCases(): Promise<readonly MatrixCase[]> {
+	const cases: MatrixCase[] = []
+	for (const formKind of WORKFLOW_LINEAGE_AXES.form) {
+		for (const soundnessKind of WORKFLOW_LINEAGE_AXES.soundness) {
+			if ((formKind === 'steps' || formKind === 'phases') && soundnessKind === 'invalid') continue
+			if (formKind === 'malformed' && soundnessKind === 'invalid') continue
+			for (const cycleKind of WORKFLOW_LINEAGE_AXES.cycle) {
+				for (const depthKind of WORKFLOW_LINEAGE_AXES.depth) {
+					const targetId =
+						formKind === 'steps' ? 'step-wf' : formKind === 'phases' ? 'phase-wf' : 'wrapped'
+					const definition: WorkflowDefinition =
+						soundnessKind === 'invalid'
+							? { id: targetId, name: '', phases: [] }
+							: createNestedWorkflow(targetId)
+					const prefixTags =
+						depthKind === 'exceeds'
+							? Array.from({ length: MAX_WORKFLOW_CHAIN + 1 }, (_unused, index) => [
+									tagWorkflow(
+										cycleKind === 'ancestor' && index === 0 ? targetId : `outer-${index}`,
+									),
+									tagAgent(`agent-${index}`),
+								]).flat()
+							: cycleKind === 'ancestor'
+								? [tagWorkflow(targetId), tagAgent('helper')]
+								: []
+					const lineage = prefixTags.length === 0 ? undefined : prefixTags
+					const tool = createWorkflowTool(definition, createWorkflowRunner(), {
+						functions: { step: () => 'ok' },
+						...(lineage === undefined ? {} : { lineage }),
+					})
+					const args: JSONRecord =
+						formKind === 'malformed'
+							? { steps: 'bad' }
+							: formKind === 'empty'
+								? {}
+								: formKind === 'steps'
+									? { name: targetId, steps: [{ name: 'step' }] }
+									: { id: targetId, name: 'Phase Wf', phases: [{ tasks: [{ behavior: 'step' }] }] }
+					const observed = await attemptWorkflowLineage(tool, args)
+					cases.push({
+						label: `${formKind}-${soundnessKind}-${cycleKind}-${depthKind}`,
+						subject: {
+							form: formKind,
+							soundness: soundnessKind,
+							cycle: cycleKind,
+							depth: depthKind,
+						},
+						observed,
+					})
+				}
+			}
+		}
+	}
+	return filterMatrixDistinct(cases)
+}
+
+async function attemptWorkflowLineage(
+	tool: ToolInterface,
+	args: JSONRecord,
+): Promise<Readonly<Record<string, MatrixValue>>> {
+	try {
+		await tool.execute(args, createTestToolContext())
+		return { admitted: 'yes', outcome: 'executes', error: 'ok' }
+	} catch (error) {
+		if (isToolError(error)) {
+			return { admitted: 'no', outcome: 'refusesArgs', error: error.code }
+		}
+		if (isToolboxError(error)) {
+			if (error.code === 'TOOL') {
+				return { admitted: 'no', outcome: 'refusesSoundness', error: 'TOOL' }
+			}
+			if (error.code === 'DEPTH') {
+				return {
+					admitted: 'no',
+					outcome: error.message.includes('ancestor') ? 'refusesCycle' : 'refusesDepth',
+					error: 'DEPTH',
+				}
+			}
+		}
+		return { admitted: 'no', outcome: 'unknown', error: 'UNKNOWN' }
+	}
 }

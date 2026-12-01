@@ -45,7 +45,7 @@ describe('TerminalBridge — construction refuses what would leave the routes op
 		}
 	})
 
-	it('the explicit open admits a request with no token header', async () => {
+	it('admits a request with no token header under the explicit open', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const get = findTerminalRoute(createTerminalRoutes(manager, { token: () => true }), 'GET')
@@ -85,7 +85,7 @@ describe('TerminalBridge — construction refuses what would leave the routes op
 })
 
 describe('TerminalBridge — the POST body door', () => {
-	it('an undeclared key refuses 422 with an extra fault, and the form stays parked', async () => {
+	it('refuses an undeclared key with 422 and an extra fault, leaving the form parked', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const post = findTerminalRoute(createTerminalRoutes(manager, { token: () => true }), 'POST')
@@ -111,7 +111,7 @@ describe('TerminalBridge — the POST body door', () => {
 		await expect(asked).resolves.toEqual({ value: 'Ada' })
 	})
 
-	it('a refusal with many undeclared keys stays capped at about 2 KB', async () => {
+	it('caps a refusal with many undeclared keys at about 2 KB', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const post = findTerminalRoute(createTerminalRoutes(manager, { token: () => true }), 'POST')
@@ -134,7 +134,7 @@ describe('TerminalBridge — the POST body door', () => {
 		).toBeLessThanOrEqual(2048)
 	})
 
-	it('a wire body is held to the shape as sent: a number id refuses instead of repairing', async () => {
+	it('refuses a number id on the wire body instead of repairing it', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const post = findTerminalRoute(createTerminalRoutes(manager, { token: () => true }), 'POST')
@@ -180,7 +180,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		}
 	})
 
-	it('GET 404s on an unknown endpoint name', async () => {
+	it('returns 404 for GET on an unknown endpoint name', async () => {
 		const manager = createTerminalManager()
 		const routes = createTerminalRoutes(manager, { token: () => true })
 		const get = findTerminalRoute(routes, 'GET')
@@ -190,7 +190,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		expect(response.status).toBe(404)
 	})
 
-	it('GET 401s on a bad token when one is configured', async () => {
+	it('returns 401 for GET on a bad token when one is configured', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: 'secret' })
@@ -206,7 +206,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		expect(ok.status).toBe(200)
 	})
 
-	it('GET streams a replayed pending prompt, a live pending event, and an expire event; keepalive fires; abort ends the stream', async () => {
+	it('streams replayed pending, live pending, and expire events on GET until abort', async () => {
 		const timer = createTestTimer()
 		const manager = createTerminalManager()
 		manager.add('assistant', { timeout: 5, timer: timer.timer })
@@ -255,7 +255,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		await readAvailable(response)
 	})
 
-	it('POST 200s and resolves the parked ask on a valid answer', async () => {
+	it('returns 200 for POST and resolves the parked ask on a valid answer', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: () => true })
@@ -277,7 +277,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		await expect(asked).resolves.toEqual({ value: 'Ada' })
 	})
 
-	it('POST 422 preserves rejected form errors in the response body', async () => {
+	it('preserves rejected form errors in the 422 POST response body', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: () => true })
@@ -311,7 +311,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		await expect(asked).resolves.toEqual({ value: 'Ada' })
 	})
 
-	it('POST 422s on a malformed body', async () => {
+	it('returns 422 for POST on a malformed body', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: () => true })
@@ -326,7 +326,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		expect(response.status).toBe(422)
 	})
 
-	it('POST 400s on invalid JSON', async () => {
+	it('returns 400 for POST on invalid JSON', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: () => true })
@@ -338,7 +338,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		expect(response.status).toBe(400)
 	})
 
-	it('POST 404s on an unknown endpoint name', async () => {
+	it('returns 404 for POST on an unknown endpoint name', async () => {
 		const manager = createTerminalManager()
 		const routes = createTerminalRoutes(manager, { token: () => true })
 		const post = findTerminalRoute(routes, 'POST')
@@ -352,7 +352,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		expect(response.status).toBe(404)
 	})
 
-	it('POST 401s on a bad token when one is configured', async () => {
+	it('returns 401 for POST on a bad token when one is configured', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: 'secret' })
@@ -367,7 +367,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		expect(response.status).toBe(401)
 	})
 
-	it('function token: a live stream is torn down on the keepalive tick once the validator starts rejecting the presented value, and does not re-arm', async () => {
+	it('tears down a live stream on the keepalive tick once a function token starts rejecting', async () => {
 		const timer = createTestTimer()
 		const manager = createTerminalManager()
 		manager.add('assistant')
@@ -431,7 +431,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		expect(restored.status).toBe(200)
 	})
 
-	it('static string token: keepalive re-validation is a no-op for a live stream — several ticks keep it open with comments written', async () => {
+	it('keeps a live stream open across keepalive ticks with a static string token', async () => {
 		const timer = createTestTimer()
 		const manager = createTerminalManager()
 		manager.add('assistant')
@@ -463,7 +463,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		await readAvailable(response)
 	})
 
-	it('POST 401s when a function token now rejects the presented value, manager untouched', async () => {
+	it('returns 401 for POST when a function token now rejects the presented value', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const acceptance = new ToolboxValue(true)
@@ -486,7 +486,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		expect(manager.pending('assistant')).toEqual(before)
 	})
 
-	it('GET 401s when the token validator THROWS at connect (fail-closed, not an uncaught exception)', async () => {
+	it('returns 401 for GET when the token validator throws at connect', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, {
@@ -501,7 +501,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		expect(response.status).toBe(401)
 	})
 
-	it('POST 401s when the token validator THROWS (fail-closed), manager untouched', async () => {
+	it('returns 401 for POST when the token validator throws', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, {
@@ -526,7 +526,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 		expect(manager.pending('assistant')).toEqual(before)
 	})
 
-	it('a live stream is torn down on the keepalive tick when the validator THROWS mid-stream (fail-closed), not re-armed, no uncaught exception', async () => {
+	it('tears down a live stream on the keepalive tick when the validator throws mid-stream', async () => {
 		const timer = createTestTimer()
 		const manager = createTerminalManager()
 		manager.add('assistant')
@@ -579,7 +579,7 @@ describe('TerminalBridge — the token gate and the bound GET / POST handlers', 
 // ── pressure: mount churn — repeated GET connect→abort cycles ────────────────
 
 describe('pressure: mount churn — 50 sequential GET connect→abort cycles, no leaked timers/listeners', () => {
-	it('every armed keepalive timer is cancelled on abort — zero live timers after churn', async () => {
+	it('cancels every armed keepalive timer on abort leaving zero live timers after churn', async () => {
 		const churn = createTestTimer()
 		const manager = createTerminalManager()
 		manager.add('assistant')
@@ -608,7 +608,7 @@ describe('pressure: mount churn — 50 sequential GET connect→abort cycles, no
 		expect(churn.cancelled).toBe(churn.armed)
 	})
 
-	it('after 50 churn cycles, manager listener counts are back to baseline (no leaked pending/expire subscriptions)', async () => {
+	it('restores manager listener counts to baseline after 50 churn cycles', async () => {
 		const churn = createTestTimer()
 		const manager = createTerminalManager()
 		manager.add('assistant')
@@ -637,7 +637,7 @@ describe('pressure: mount churn — 50 sequential GET connect→abort cycles, no
 		expect(manager.emitter.count('expire')).toBe(baselineExpire)
 	})
 
-	it('a fresh stream after churn receives EXACTLY ONE pending frame for one parked prompt — no ghost duplicate writes from prior cycles', async () => {
+	it('delivers exactly one pending frame on a fresh stream after churn with no ghost duplicates', async () => {
 		const churn = createTestTimer()
 		const manager = createTerminalManager()
 		manager.add('assistant')
@@ -686,7 +686,7 @@ describe('pressure: mount churn — 50 sequential GET connect→abort cycles, no
 // ── pressure: POST fuzz — malformed bodies, unknown endpoint, bad token, expired id ──
 
 describe('pressure: POST fuzz — malformed bodies, invalid payload shapes, wrong token, expired id', () => {
-	it('malformed JSON body 400s, manager state untouched', async () => {
+	it('returns 400 for malformed JSON body with manager state untouched', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: () => true })
@@ -700,7 +700,7 @@ describe('pressure: POST fuzz — malformed bodies, invalid payload shapes, wron
 		expect(manager.pending('assistant')).toEqual(before)
 	})
 
-	it('valid JSON but an empty object fails form-values payload — 422, manager state untouched', async () => {
+	it('returns 422 for an empty JSON object payload with manager state untouched', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: () => true })
@@ -716,7 +716,7 @@ describe('pressure: POST fuzz — malformed bodies, invalid payload shapes, wron
 		expect(manager.pending('assistant')).toEqual(before)
 	})
 
-	it('{ id: 1 } (id not a string) fails form-values payload — 422, manager state untouched', async () => {
+	it('returns 422 when id is not a string with manager state untouched', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: () => true })
@@ -735,7 +735,7 @@ describe('pressure: POST fuzz — malformed bodies, invalid payload shapes, wron
 		expect(manager.pending('assistant')).toEqual(before)
 	})
 
-	it("{ id: 'x' } (missing values key) fails form-values payload — 422, manager state untouched", async () => {
+	it('returns 422 when values is missing with manager state untouched', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: () => true })
@@ -754,7 +754,7 @@ describe('pressure: POST fuzz — malformed bodies, invalid payload shapes, wron
 		expect(manager.pending('assistant')).toEqual(before)
 	})
 
-	it('unknown endpoint 404s regardless of body validity', async () => {
+	it('returns 404 for an unknown endpoint regardless of body validity', async () => {
 		const manager = createTerminalManager()
 		const routes = createTerminalRoutes(manager, { token: () => true })
 		const post = findTerminalRoute(routes, 'POST')
@@ -768,7 +768,7 @@ describe('pressure: POST fuzz — malformed bodies, invalid payload shapes, wron
 		expect(response.status).toBe(404)
 	})
 
-	it('wrong token 401s before the body is ever parsed (manager state untouched)', async () => {
+	it('returns 401 for a wrong token before parsing the body', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: 'secret' })
@@ -788,7 +788,7 @@ describe('pressure: POST fuzz — malformed bodies, invalid payload shapes, wron
 		expect(manager.pending('assistant')).toEqual(before)
 	})
 
-	it('correct token + well-formed payload for an EXPIRED id: manager.answer reports unknown — 422, manager state untouched', async () => {
+	it('returns 422 for an expired id while leaving manager state untouched', async () => {
 		const churn = createTestTimer()
 		const manager = createTerminalManager()
 		manager.add('assistant', { timeout: 5, timer: churn.timer })
@@ -823,7 +823,7 @@ describe('pressure: POST fuzz — malformed bodies, invalid payload shapes, wron
 // ── pressure: bounded POST body — over-limit and Content-Length lies ─────────
 
 describe('pressure: bounded POST body — over-limit rejected 413, manager untouched', () => {
-	it('a body over the injected `limit` 413s before `manager.answer` runs', async () => {
+	it('returns 413 for a body over the injected limit before manager.answer runs', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: () => true, limit: 16 })
@@ -844,7 +844,7 @@ describe('pressure: bounded POST body — over-limit rejected 413, manager untou
 		expect(manager.pending('assistant')).toEqual(before)
 	})
 
-	it('an omitted limit applies the default byte cap', async () => {
+	it('applies the default byte cap when limit is omitted', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: () => true })
@@ -862,7 +862,7 @@ describe('pressure: bounded POST body — over-limit rejected 413, manager untou
 		expect(response.status).toBe(413)
 	})
 
-	it('a small `Content-Length` header lying about a big streamed body is still capped (limit ignores the header)', async () => {
+	it('caps a big streamed body even when a small Content-Length header lies', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: () => true, limit: 16 })
@@ -885,7 +885,7 @@ describe('pressure: bounded POST body — over-limit rejected 413, manager untou
 		expect(manager.pending('assistant')).toEqual(before)
 	})
 
-	it('a body AT the limit is still parsed normally (boundary is exclusive-over, not inclusive)', async () => {
+	it('parses a body at the exact limit normally', async () => {
 		const manager = createTerminalManager()
 		manager.add('assistant')
 		const routes = createTerminalRoutes(manager, { token: () => true })
@@ -911,7 +911,7 @@ describe('pressure: bounded POST body — over-limit rejected 413, manager untou
 // ── self-heal: a stream closed WITHOUT the request signal aborting ───────────
 
 describe('self-heal: consumer-side stream close (no signal abort) tears down on next event / keepalive tick', () => {
-	it('a live `pending` event on a closed-but-not-aborted stream detaches listeners and cancels the keepalive', async () => {
+	it('detaches listeners and cancels keepalive when a live pending event hits a closed stream', async () => {
 		const churn = createTestTimer()
 		const manager = createTerminalManager()
 		manager.add('assistant')
@@ -951,7 +951,7 @@ describe('self-heal: consumer-side stream close (no signal abort) tears down on 
 		expect(controller.signal.aborted).toBe(false)
 	})
 
-	it('a keepalive tick on a closed-but-not-aborted stream self-heals instead of re-arming', async () => {
+	it('self-heals instead of re-arming when a keepalive tick hits a closed stream', async () => {
 		const churn = createTestTimer()
 		const manager = createTerminalManager()
 		manager.add('assistant')
@@ -981,7 +981,7 @@ describe('self-heal: consumer-side stream close (no signal abort) tears down on 
 		expect(controller.signal.aborted).toBe(false)
 	})
 
-	it('double-teardown through both paths — self-heal first, then a later signal abort — stays clean and does not throw', async () => {
+	it('leaves double-teardown across self-heal and signal abort clean without throwing', async () => {
 		const churn = createTestTimer()
 		const manager = createTerminalManager()
 		manager.add('assistant')

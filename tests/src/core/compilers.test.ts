@@ -23,7 +23,7 @@ describe('expandTables — compile a TableSpec into a @orkestrel/database TableM
 		expect(contract.is({ name: 'w', count: 1, weight: 1.5, active: 'yes' })).toBe(false)
 	})
 
-	it('optional:true wraps so an absent column passes and a wrong-typed present column fails', () => {
+	it('wraps optional:true so an absent column passes and a wrong-typed present column fails', () => {
 		const tables = expandTables({
 			widgets: { columns: { nickname: { primitive: 'string', optional: true } } },
 		})

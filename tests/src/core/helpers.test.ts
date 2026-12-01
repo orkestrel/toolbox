@@ -52,6 +52,7 @@ import {
 	isToolboxError,
 	inferRelationCode,
 	resolveLimit,
+	resolveRelationModel,
 	inferTerminalCode,
 	tagWorkflow,
 	summarizeWorkflow,
@@ -69,6 +70,7 @@ import { RelationError } from '@orkestrel/relation'
 import { describe, expect, it } from 'vitest'
 import {
 	buildInheritedCallers,
+	buildRelationManager,
 	buildShiftingCaller,
 	buildUnreadableCallers,
 	CallerInstance,
@@ -165,7 +167,7 @@ describe('summarizeWorkflow — WorkflowResult → the plain handler summary', (
 		})
 	})
 
-	it('an empty result list summarizes to count 0', () => {
+	it('summarizes an empty result list to count 0', () => {
 		const result: WorkflowResult = {
 			workflow: createWorkflow({ id: 'wf-2', name: 'WF2', phases: [] }),
 			status: 'completed',
@@ -196,7 +198,7 @@ describe('completeDraft — synthesize omitted ids/names into a strict definitio
 		expect(definition.phases[1]?.tasks[0]?.behavior).toBe('c')
 	})
 
-	it('PRESERVES a provided id/name verbatim and nests synthesized task ids under a provided phase id', () => {
+	it('preserves a provided id/name verbatim and nests synthesized task ids under a provided phase id', () => {
 		const definition = completeDraft({
 			id: 'mine',
 			phases: [{ id: 'p', name: 'Phase', tasks: [{ name: 'T', behavior: 'f' }] }],
@@ -245,18 +247,18 @@ describe('completeDraft — synthesize omitted ids/names into a strict definitio
 		expect(completeDraft(draft)).toEqual(completeDraft(draft))
 	})
 
-	it('an empty-phases draft completes to a valid definition with no phases', () => {
+	it('completes an empty-phases draft to a valid definition with no phases', () => {
 		const definition = completeDraft({ phases: [] })
 		expect(createWorkflowContract().is(definition)).toBe(true)
 		expect(definition.phases).toEqual([])
 	})
 
-	it('completePhaseDraft / completeTaskDraft synthesize at their own positional index', () => {
+	it('synthesizes phase and task ids at their positional index', () => {
 		expect(completePhaseDraft({ tasks: [] }, 2).id).toBe('phase-2')
 		expect(completeTaskDraft({ behavior: 't' }, 'phase-2', 5).id).toBe('phase-2-task-5')
 	})
 
-	it('completePhaseDraft preserves a provided phase id/name and its concurrency/bail', () => {
+	it('preserves a provided phase id/name and its concurrency/bail', () => {
 		const phase = completePhaseDraft(
 			{ id: 'custom', name: 'Custom', tasks: [], concurrency: 4, bail: true },
 			0,
@@ -267,7 +269,7 @@ describe('completeDraft — synthesize omitted ids/names into a strict definitio
 		expect(phase.bail).toBe(true)
 	})
 
-	it('completeTaskDraft preserves a provided task id/name', () => {
+	it('preserves a provided task id/name', () => {
 		const task = completeTaskDraft({ id: 'fixed', name: 'Fixed', behavior: 'f' }, 'phase-0', 0)
 		expect(task.id).toBe('fixed')
 		expect(task.name).toBe('Fixed')
@@ -299,7 +301,7 @@ describe('expandSteps — flatten a steps blob into a one-task-phase-per-step de
 		expect(definition.name).toBe('wf')
 	})
 
-	it('an empty steps list expands to a valid, phase-less definition', () => {
+	it('expands an empty steps list to a valid, phase-less definition', () => {
 		const definition: WorkflowDefinition = expandSteps({ steps: [] })
 		expect(createWorkflowContract().is(definition)).toBe(true)
 		expect(definition.phases).toEqual([])
@@ -326,25 +328,25 @@ describe('inferTerminalCode — classify a caught error into a ToolboxErrorCode'
 })
 
 describe('inferDatabaseCode / inferRelationCode — classify a caught error into its granular code', () => {
-	it('inferDatabaseCode maps a real DatabaseError to its code', () => {
+	it('maps a real DatabaseError to its code in inferDatabaseCode', () => {
 		expect(inferDatabaseCode(new DatabaseError('NOT_FOUND', 'missing row'))).toBe('NOT_FOUND')
 		expect(inferDatabaseCode(new DatabaseError('CONFLICT', 'dup'))).toBe('CONFLICT')
 	})
 
-	it('inferDatabaseCode returns undefined for a non-DatabaseError value', () => {
+	it('returns undefined in inferDatabaseCode for a non-DatabaseError value', () => {
 		expect(inferDatabaseCode(new Error('plain'))).toBeUndefined()
 		expect(inferDatabaseCode(undefined)).toBeUndefined()
 		expect(inferDatabaseCode('nope')).toBeUndefined()
 	})
 
-	it('inferRelationCode maps a real RelationError to its code', () => {
+	it('maps a real RelationError to its code in inferRelationCode', () => {
 		expect(inferRelationCode(new RelationError('INVALID', 'bad include'))).toBe('INVALID')
 		expect(inferRelationCode(new RelationError('UNKNOWN_RELATION', 'missing'))).toBe(
 			'UNKNOWN_RELATION',
 		)
 	})
 
-	it('inferRelationCode returns undefined for a non-RelationError value', () => {
+	it('returns undefined in inferRelationCode for a non-RelationError value', () => {
 		expect(inferRelationCode(new Error('plain'))).toBeUndefined()
 		expect(inferRelationCode(undefined)).toBeUndefined()
 		expect(inferRelationCode('nope')).toBeUndefined()
@@ -352,48 +354,48 @@ describe('inferDatabaseCode / inferRelationCode — classify a caught error into
 })
 
 describe('resolveLimit — pick the effective row limit from a request and a cap', () => {
-	it('an omitted request resolves to the cap', () => {
+	it('resolves an omitted request to the cap', () => {
 		expect(resolveLimit(undefined, 100)).toBe(100)
 	})
 
-	it('a request below the cap is honored', () => {
+	it('honors a request below the cap', () => {
 		expect(resolveLimit(10, 100)).toBe(10)
 	})
 
-	it('a request above the cap is clamped down to the cap', () => {
+	it('clamps a request above the cap down to the cap', () => {
 		expect(resolveLimit(500, 100)).toBe(100)
 	})
 
-	it('a negative request floors at 0', () => {
+	it('floors a negative request at 0', () => {
 		expect(resolveLimit(-1, 100)).toBe(0)
 	})
 
-	it('a negative cap floors at 0', () => {
+	it('floors a negative cap at 0', () => {
 		expect(resolveLimit(undefined, -1)).toBe(0)
 		expect(resolveLimit(10, -1)).toBe(0)
 	})
 })
 
 describe('clampQuery — clamp a records call to a row cap + build the probe query', () => {
-	it('an undefined query caps at the given cap with a probe of cap+1', () => {
+	it('caps an undefined query at the given cap with a probe of cap+1', () => {
 		const { query, limit } = clampQuery(undefined, 100)
 		expect(limit).toBe(100)
 		expect(query.limit).toBe(101)
 	})
 
-	it('a requested limit below the cap is honored (probe = requested+1)', () => {
+	it('honors a requested limit below the cap (probe = requested+1)', () => {
 		const { query, limit } = clampQuery({ limit: 10 }, 100)
 		expect(limit).toBe(10)
 		expect(query.limit).toBe(11)
 	})
 
-	it('a requested limit above the cap is clamped down to the cap', () => {
+	it('clamps a requested limit above the cap down to the cap', () => {
 		const { query, limit } = clampQuery({ limit: 500 }, 100)
 		expect(limit).toBe(100)
 		expect(query.limit).toBe(101)
 	})
 
-	it('a limit of 0 floors at 0 (probe requests exactly 1 row)', () => {
+	it('floors a limit of 0 at 0 (probe requests exactly 1 row)', () => {
 		const { query, limit } = clampQuery({ limit: 0 }, 100)
 		expect(limit).toBe(0)
 		expect(query.limit).toBe(1)
@@ -445,28 +447,28 @@ describe('normalizeQuery — normalize a parsed wire query into a live QueryInpu
 		expect('conditions' in (result ?? {})).toBe(false)
 	})
 
-	it('an empty query object yields an empty (no-key) result', () => {
+	it('yields an empty result for an empty query object', () => {
 		expect(normalizeQuery({})).toEqual({})
 	})
 })
 
 describe('expandInclude — expand a flat dot-path include list into a nested Include tree', () => {
-	it('a single-segment path becomes a bare true leaf', () => {
+	it('turns a single-segment path into a bare true leaf', () => {
 		expect(expandInclude(['contacts'], 3)).toEqual({ contacts: true })
 	})
 
-	it('a multi-segment path nests', () => {
+	it('nests a multi-segment path', () => {
 		expect(expandInclude(['contacts.account'], 3)).toEqual({ contacts: { account: true } })
 		expect(expandInclude(['a.b.c'], 3)).toEqual({ a: { b: { c: true } } })
 	})
 
-	it('sibling paths merge under a shared prefix', () => {
+	it('merges sibling paths under a shared prefix', () => {
 		expect(expandInclude(['contacts.account', 'contacts.notes'], 3)).toEqual({
 			contacts: { account: true, notes: true },
 		})
 	})
 
-	it("a longer path SUBSUMES a shorter sibling's bare true, never overwriting the deeper chain", () => {
+	it('subsumes a shorter sibling bare true without overwriting the deeper chain', () => {
 		expect(expandInclude(['contacts', 'contacts.account'], 3)).toEqual({
 			contacts: { account: true },
 		})
@@ -475,23 +477,23 @@ describe('expandInclude — expand a flat dot-path include list into a nested In
 		})
 	})
 
-	it('a path exceeding the depth cap throws a typed TOOL ToolboxError', () => {
+	it('throws a typed TOOL ToolboxError when a path exceeds the depth cap', () => {
 		expect(() => expandInclude(['a.b.c'], 2)).toThrow(ToolboxError)
 		const caught = captureError(() => expandInclude(['a.b.c'], 2))
 		expect(isToolboxError(caught) ? caught.code : undefined).toBe('TOOL')
 	})
 
-	it('an empty segment (leading/trailing/doubled dot) throws a typed TOOL ToolboxError', () => {
+	it('throws a typed TOOL ToolboxError for an empty segment', () => {
 		expect(() => expandInclude(['.a'], 3)).toThrow(ToolboxError)
 		expect(() => expandInclude(['a..b'], 3)).toThrow(ToolboxError)
 		expect(() => expandInclude(['a.'], 3)).toThrow(ToolboxError)
 	})
 
-	it('an undefined paths list yields the empty Include', () => {
+	it('yields the empty Include for an undefined paths list', () => {
 		expect(expandInclude(undefined, 3)).toEqual({})
 	})
 
-	it('an empty array yields the empty Include', () => {
+	it('yields the empty Include for an empty array', () => {
 		expect(expandInclude([], 3)).toEqual({})
 	})
 })
@@ -524,7 +526,7 @@ describe('resolveWorkflowTarget', () => {
 		])
 	})
 
-	it('a non-array steps takes the flat form, not the draft form', () => {
+	it('routes a non-array steps to the flat form, not the draft form', () => {
 		const definition = completeDraft({ phases: [{ tasks: [{}] }] })
 		const steps: ContractInterface<WorkflowSteps> = createContract(workflowStepsShape)
 		const draft = createWorkflowDraftContract()
@@ -874,5 +876,15 @@ describe('describeDefinitionRefusal', () => {
 
 	it('keeps an untrusted id bounded', () => {
 		expect(describeDefinitionRefusal('x'.repeat(20_000), []).length).toBeLessThanOrEqual(2048)
+	})
+})
+
+describe('resolveRelationModel', () => {
+	it('returns the repository for a declared relation table and rejects an unknown name', () => {
+		const manager = buildRelationManager()
+		const repository = resolveRelationModel(manager, 'accounts')
+		expect(repository.name).toBe('accounts')
+		const error = captureError(() => resolveRelationModel(manager, 'ghost'))
+		expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
 	})
 })

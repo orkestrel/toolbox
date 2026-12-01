@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 describe('standing guard contract table', () => {
 	it.each(buildToolboxContractCases())(
-		'$name: canonical controls and generated admissions imply guard',
+		'ensures canonical controls and generated admissions imply the guard for $name',
 		(row) => {
 			for (const value of [
 				row.positive,
@@ -32,7 +32,7 @@ describe('standing guard contract table', () => {
 		},
 	)
 
-	it('owned definitions pass the wire and survive storage restoration', async () => {
+	it('passes owned definitions through the wire and restores them from storage', async () => {
 		const definition = { id: 'shop', driver: 'memory', tables: {} }
 		const store = createDatabaseDefinitionStore()
 		expect(definitionContract.is(definition)).toBe(true)
