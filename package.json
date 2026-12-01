@@ -84,7 +84,7 @@
 		"test:tree": "vitest run --config vite.config.ts --no-cache --reporter=dot --project tree"
 	},
 	"dependencies": {
-		"@orkestrel/agent": "file:C:/Users/mikes/WebstormProjects/scaffold/tmp/packs/orkestrel-agent-0.0.50.tgz",
+		"@orkestrel/agent": "^0.0.50",
 		"@orkestrel/contract": "^0.0.28",
 		"@orkestrel/database": "^0.0.30",
 		"@orkestrel/form": "^0.0.22",
@@ -92,14 +92,14 @@
 		"@orkestrel/server": "^0.0.32",
 		"@orkestrel/terminal": "^0.0.30",
 		"@orkestrel/tool": "^0.0.27",
-		"@orkestrel/workflow": "file:C:/Users/mikes/WebstormProjects/scaffold/tmp/packs/orkestrel-workflow-0.0.33.tgz",
+		"@orkestrel/workflow": "^0.0.33",
 		"@orkestrel/workspace": "^0.0.23"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.2",
 		"@orkestrel/guide": "^0.0.35",
-		"@orkestrel/probe": "file:C:/Users/mikes/WebstormProjects/scaffold/tmp/packs/orkestrel-probe-0.0.34.tgz",
-		"@orkestrel/scaffold": "^0.0.149",
+		"@orkestrel/probe": "^0.0.34",
+		"@orkestrel/scaffold": "^0.0.150",
 		"@orkestrel/test": "^0.0.47",
 		"@types/node": "^24.19.4",
 		"oxfmt": "^0.81.0",
