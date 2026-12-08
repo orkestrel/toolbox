@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 // tests/src/core/stores/DatabaseDefinitionStore.test.ts — mirrors src/core/stores/DatabaseDefinitionStore.ts.
 // The store is one half of a twin pair: it shares the `DefinitionStoreInterface` contract with
-// MemoryDefinitionStore, so the conformance scenarios below are the SAME contract scenarios its
+// InMemoryDefinitionStore, so the conformance scenarios below are the SAME contract scenarios its
 // twin's test runs (AGENTS' Stores rule — point-access, own-id set, no-op delete-of-absent),
 // asserted here against the driver-pluggable tier. Database-only scenarios (default driver,
 // malformed stored blob) follow in their own sections.

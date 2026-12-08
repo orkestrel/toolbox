@@ -1,6 +1,6 @@
 import type { DatabaseInterface } from '@orkestrel/database'
-import { createMemoryDriver } from '@orkestrel/database'
-import { createMemoryDefinitionStore, DatabaseResolver, isToolboxError } from '@src/core'
+import { createInMemoryDriver } from '@orkestrel/database'
+import { createInMemoryDefinitionStore, DatabaseResolver, isToolboxError } from '@src/core'
 import { buildDatabaseStoreWithTable, createTestDatabase } from '../../../setup.js'
 import { describe, expect, it } from 'vitest'
 
@@ -9,7 +9,7 @@ describe('DatabaseResolver', () => {
 		const seeded = createTestDatabase()
 		const added = createTestDatabase()
 		const handles = new Map<string, DatabaseInterface>([['seeded', seeded]])
-		const resolver = new DatabaseResolver(handles, { memory: createMemoryDriver })
+		const resolver = new DatabaseResolver(handles, { memory: createInMemoryDriver })
 
 		expect(resolver.has('seeded')).toBe(true)
 		expect(resolver.get('seeded')).toBe(seeded)
@@ -24,8 +24,8 @@ describe('DatabaseResolver', () => {
 	})
 
 	it('constructs and caches a named stored definition with all schema configuration', async () => {
-		const store = createMemoryDefinitionStore()
-		const driver = createMemoryDriver()
+		const store = createInMemoryDefinitionStore()
+		const driver = createInMemoryDriver()
 		await store.set({
 			id: 'shop',
 			driver: 'memory',
@@ -50,7 +50,8 @@ describe('DatabaseResolver', () => {
 			code: 'generated',
 			name: 'generated row',
 		})
-		if (driver.metadata === undefined) throw new Error('expected MemoryDriver metadata capability')
+		if (driver.metadata === undefined)
+			throw new Error('expected InMemoryDriver metadata capability')
 		const metadata = await driver.metadata()
 		expect(metadata?.version).toBe(4)
 		expect(metadata?.schema[0]?.indexes).toEqual([['name']])
@@ -61,7 +62,7 @@ describe('DatabaseResolver', () => {
 	})
 
 	it('throws a typed tool error for an unknown database', async () => {
-		const resolver = new DatabaseResolver(new Map(), { memory: createMemoryDriver })
+		const resolver = new DatabaseResolver(new Map(), { memory: createInMemoryDriver })
 
 		const caught = await resolver.resolve('missing').then(
 			() => undefined,
@@ -77,7 +78,7 @@ describe('DatabaseResolver', () => {
 		await table.set({ id: 'shop', definition: { totally: 'not a definition' } })
 		const resolver = new DatabaseResolver(
 			new Map(),
-			{ memory: createMemoryDriver },
+			{ memory: createInMemoryDriver },
 			undefined,
 			store,
 		)
@@ -93,7 +94,7 @@ describe('DatabaseResolver', () => {
 		await store.set({ id: 'shop', driver: 'sqlite', tables: {} })
 		const resolver = new DatabaseResolver(
 			new Map(),
-			{ memory: createMemoryDriver },
+			{ memory: createInMemoryDriver },
 			undefined,
 			store,
 		)

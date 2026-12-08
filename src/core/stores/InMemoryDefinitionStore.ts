@@ -4,7 +4,7 @@ import type { DefinitionStoreInterface } from '../types.js'
 /**
  * Represents the in-memory {@link DefinitionStoreInterface} — a process-lifetime `Map` of
  * {@link DatabaseDefinition}s keyed by database id, the default store
- * {@link import('../factories.js').createMemoryDefinitionStore} builds. It implements the same
+ * {@link import('../factories.js').createInMemoryDefinitionStore} builds. It implements the same
  * {@link DefinitionStoreInterface} contract as
  * {@link import('./DatabaseDefinitionStore.js').DatabaseDefinitionStore}: this store copies on
  * write and on read; the table-backed store narrows an untrusted stored blob and refuses a malformed
@@ -29,15 +29,15 @@ import type { DefinitionStoreInterface } from '../types.js'
  *
  * @example
  * ```ts
- * import { createMemoryDefinitionStore } from '@src/core'
+ * import { createInMemoryDefinitionStore } from '@src/core'
  *
- * const store = createMemoryDefinitionStore()
+ * const store = createInMemoryDefinitionStore()
  * await store.set({ id: 'shop', driver: 'memory', tables: {} })
  * const definition = await store.get('shop')
  * await store.delete('shop')
  * ```
  */
-export class MemoryDefinitionStore implements DefinitionStoreInterface {
+export class InMemoryDefinitionStore implements DefinitionStoreInterface {
 	readonly #definitions = new Map<string, DatabaseDefinition>()
 
 	/**

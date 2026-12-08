@@ -529,7 +529,7 @@ export interface ClampedQuery {
  *   no persistence — a database created without a store lives only for the tool's lifetime.
  * - `drivers` — registry of driver-name to `() => DriverInterface` factories a `'create'` call's
  *   `driver` field (or a persisted definition's `driver`) resolves against. Defaults to
- *   `{ memory: () => createMemoryDriver() }` (`@orkestrel/database`).
+ *   `{ memory: () => createInMemoryDriver() }` (`@orkestrel/database`).
  * - `generator` — the optional `KeyFunction` (`@orkestrel/database`) every minted database is
  *   constructed with, used when a written row lacks its primary key. Omitted delegates to the
  *   database's default generator.

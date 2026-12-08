@@ -64,9 +64,9 @@ import {
 } from '@orkestrel/contract'
 import { isTerminalError } from '@orkestrel/terminal'
 import { createForm, FIELD_CONTROLS, isFormError, isFormValues, parseForm } from '@orkestrel/form'
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { createWorkflowContract } from '@orkestrel/workflow'
-import { MemoryDefinitionStore } from './stores/MemoryDefinitionStore.js'
+import { InMemoryDefinitionStore } from './stores/InMemoryDefinitionStore.js'
 import { DatabaseDefinitionStore } from './stores/DatabaseDefinitionStore.js'
 import { DatabaseResolver } from './databases/DatabaseResolver.js'
 import {
@@ -478,11 +478,11 @@ export function createWorkflowDraftContract(): ContractInterface<WorkflowDraft> 
  * @example
  * ```ts
  * import { createWorkflowTool } from '@src/core'
- * import { createWorkflowRunner, createMemoryWorkflowStore } from '@orkestrel/workflow'
+ * import { createWorkflowRunner, createInMemoryWorkflowStore } from '@orkestrel/workflow'
  * import { createToolManager } from '@orkestrel/tool'
  *
  * const runner = createWorkflowRunner()
- * const store = createMemoryWorkflowStore()
+ * const store = createInMemoryWorkflowStore()
  * const tool = createWorkflowTool(definition, runner, { store })
  * const tools = createToolManager()
  * tools.add(tool) // authored runs now use native checkpoints through `store`
@@ -1100,18 +1100,18 @@ export function createAnswerTool(options: AnswerToolOptions): ToolInterface {
  *
  * @example
  * ```ts
- * import { createMemoryDefinitionStore } from '@src/core'
+ * import { createInMemoryDefinitionStore } from '@src/core'
  *
- * const store = createMemoryDefinitionStore()
+ * const store = createInMemoryDefinitionStore()
  * ```
  */
-export function createMemoryDefinitionStore(): DefinitionStoreInterface {
-	return new MemoryDefinitionStore()
+export function createInMemoryDefinitionStore(): DefinitionStoreInterface {
+	return new InMemoryDefinitionStore()
 }
 
 /**
  * Creates a {@link DefinitionStoreInterface} backed by one table of the `@orkestrel/database`
- * layer — the driver-pluggable twin of {@link createMemoryDefinitionStore}, storing each
+ * layer — the driver-pluggable twin of {@link createInMemoryDefinitionStore}, storing each
  * database's definition as one opaque JSON column.
  *
  * @param driver - The {@link DriverInterface} backing the table (default an in-memory driver)
@@ -1125,7 +1125,7 @@ export function createMemoryDefinitionStore(): DefinitionStoreInterface {
  * ```
  */
 export function createDatabaseDefinitionStore(
-	driver: DriverInterface = createMemoryDriver(),
+	driver: DriverInterface = createInMemoryDriver(),
 ): DefinitionStoreInterface {
 	// The definition is stored as one opaque JSON column (`rawShape`), so the row infers flat —
 	// `{ id: string; definition: unknown }` = DatabaseDefinitionRow.
@@ -1150,7 +1150,7 @@ export function createDatabaseDefinitionStore(
  * not a positive safe integer throws `TOOL` at construction. A database is resolved lazily and cached for the tool's
  * lifetime — `'create'` mints one from `tables` ({@link import('./compilers.js').expandTables}) and
  * a registered `driver` key ({@link import('./types.js').DatabaseToolOptions.drivers}, default
- * `{ memory: () => createMemoryDriver() }`); any other operation addressing an uncached id falls
+ * `{ memory: () => createInMemoryDriver() }`); any other operation addressing an uncached id falls
  * back to {@link import('./types.js').DatabaseToolOptions.store} (an unknown id throws a typed
  * `TOOL` {@link import('./errors.js').ToolboxError}). When a `store` is configured, `'create'`
  * persists the new `DatabaseDefinition` (`@orkestrel/database`) and `'destroy'` deletes it.
@@ -1213,7 +1213,7 @@ export function createDatabaseTool(options: DatabaseToolOptions = {}): ToolInter
 	}
 	const contract = createContract(databaseToolShape)
 	const handles = new Map<string, DatabaseInterface>(Object.entries(options.databases ?? {}))
-	const drivers = options.drivers ?? { memory: createMemoryDriver }
+	const drivers = options.drivers ?? { memory: createInMemoryDriver }
 	const generator = options.generator
 	const cap = resolveBound(options.limit, DATABASE_TOOL_LIMIT, 'database limit')
 	const store = options.store

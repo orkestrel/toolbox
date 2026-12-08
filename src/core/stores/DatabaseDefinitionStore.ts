@@ -10,15 +10,15 @@ import { describeDefinitionMismatch, describeDefinitionRefusal, limitRefusal } f
  * Represents a {@link DefinitionStoreInterface} backed by one table of the `@orkestrel/database` layer — a
  * database's durable config state is a row, so persistence reduces to keyed point-access
  * (`get` / `set` / `delete`) over a {@link TableInterface}, the driver-pluggable twin of the
- * plain-`Map` {@link import('./MemoryDefinitionStore.js').MemoryDefinitionStore}.
+ * plain-`Map` {@link import('./InMemoryDefinitionStore.js').InMemoryDefinitionStore}.
  *
  * @remarks
  * The store is driver-agnostic: it holds a single {@link TableInterface} whose backend (memory,
  * JSON, SQLite, IndexedDB) is chosen by whoever builds it (the factories), so a JSON / SQLite /
  * IndexedDB backend swaps in without touching a consumer — the same seam as
- * {@link import('./MemoryDefinitionStore.js').MemoryDefinitionStore}. The driver defaults to
+ * {@link import('./InMemoryDefinitionStore.js').InMemoryDefinitionStore}. The driver defaults to
  * memory ({@link import('../factories.js').createDatabaseDefinitionStore} passes
- * `createMemoryDriver()`), so it also works in memory out of the box; you opt into the durable
+ * `createInMemoryDriver()`), so it also works in memory out of the box; you opt into the durable
  * plumbing by passing a JSON / SQLite / IndexedDB driver.
  *
  * The {@link DatabaseDefinition} is stored as one opaque JSON column — the table is a row of
@@ -42,9 +42,9 @@ import { describeDefinitionMismatch, describeDefinitionRefusal, limitRefusal } f
  *
  * @example
  * ```ts
- * import { createDatabaseDefinitionStore, createMemoryDriver } from '@src/core'
+ * import { createDatabaseDefinitionStore, createInMemoryDriver } from '@src/core'
  *
- * const store = createDatabaseDefinitionStore(createMemoryDriver()) // a durable driver swaps in here
+ * const store = createDatabaseDefinitionStore(createInMemoryDriver()) // a durable driver swaps in here
  * await store.set({ id: 'shop', driver: 'memory', tables: {} }) // persist the config (one JSON column)
  * const definition = await store.get('shop')
  * await store.delete('shop')

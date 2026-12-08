@@ -1,6 +1,6 @@
 import { isProviderAbortError } from '@orkestrel/agent'
 import { isRecord } from '@orkestrel/contract'
-import { createMemoryDriver } from '@orkestrel/database'
+import { createInMemoryDriver } from '@orkestrel/database'
 import { createTerminalManager } from '@orkestrel/terminal'
 import { createRecorder, waitForAbort } from '@orkestrel/test'
 import { createTool } from '@orkestrel/tool'
@@ -38,7 +38,7 @@ import {
 	createNestedWorkflow,
 	createOpaqueLeafRegistry,
 	createOpenAuthority,
-	createSharedMemoryDrivers,
+	createSharedInMemoryDrivers,
 	createTestDatabase,
 	createTestDefinition,
 	createTestTaskController,
@@ -356,8 +356,8 @@ describe('setup', () => {
 		const registry = createOpaqueLeafRegistry()
 		expect(registry.leaf?.(await createTestTaskController())).toBe('leaf')
 
-		const driver = createMemoryDriver()
-		const shared = createSharedMemoryDrivers(driver)
+		const driver = createInMemoryDriver()
+		const shared = createSharedInMemoryDrivers(driver)
 		expect(shared.memory?.()).toBe(driver)
 
 		const endpoint = createLookupEndpointDefinition()

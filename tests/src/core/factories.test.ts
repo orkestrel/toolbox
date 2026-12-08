@@ -9,15 +9,15 @@ import {
 	createAgent,
 	createAgentRegistry,
 	createConversation,
-	createMemoryConversationStore,
+	createInMemoryConversationStore,
 	isAgentCaller,
 	WORKSPACE_SECTION_HEADER,
 } from '@orkestrel/agent'
-import { createMemoryWorkspaceStore, createWorkspaceManager } from '@orkestrel/workspace'
+import { createInMemoryWorkspaceStore, createWorkspaceManager } from '@orkestrel/workspace'
 import { createTool, createToolManager, isToolError } from '@orkestrel/tool'
 import { isNumber, isRecord, numberShape, objectShape, stringShape } from '@orkestrel/contract'
 import {
-	createMemoryWorkflowStore,
+	createInMemoryWorkflowStore,
 	createWorkflowRunner,
 	isWorkflowError,
 	createRestoredWorkflow,
@@ -36,7 +36,7 @@ import {
 	createDescribeTool,
 	createEndpointTool,
 	createInferTool,
-	createMemoryDefinitionStore,
+	createInMemoryDefinitionStore,
 	createPromptTool,
 	createRelationTool,
 	createToolFunction,
@@ -60,7 +60,7 @@ import {
 	WORKSPACE_TOOL_SUMMARY,
 } from '@src/core'
 import { createTerminalManager, TerminalError } from '@orkestrel/terminal'
-import { createDatabase, createMemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
 import { RelationError } from '@orkestrel/relation'
 import { afterEach, describe, expect, it } from 'vitest'
 import { captureError, createRecorder, waitForAbort, waitForDelay } from '@orkestrel/test'
@@ -111,7 +111,7 @@ import {
 	throwingGetWorkflowArguments,
 	ToolboxValue,
 	createOpaqueLeafRegistry,
-	createSharedMemoryDrivers,
+	createSharedInMemoryDrivers,
 	createLookupEndpointDefinition,
 	captureToolboxFailure,
 	buildTerminals,
@@ -385,7 +385,7 @@ describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunct
 
 	it('dispatches a bound nested workflow through propagated functions and store', async () => {
 		const agent = createAgent(new ScriptedProvider([{ content: 'audited' }]))
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		expect(agent.context.tools.count).toBe(0)
 		const fn = createAgentFunction(agent, {
 			runner: createWorkflowRunner(),
@@ -668,7 +668,7 @@ describe('createWorkflowFunctions — recursion-safe registry composition', () =
 
 describe('workflow/agent recursion through real providers and runners', () => {
 	it('rejects direct agent self-recursion before a second agent run', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const runner = createWorkflowRunner()
 		const provider = new ScriptedProvider([
 			createWorkflowProviderCall('child', 'a'),
@@ -694,7 +694,7 @@ describe('workflow/agent recursion through real providers and runners', () => {
 	})
 
 	it('rejects A to B to A re-entry while allowing both outer agents to settle', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const runner = createWorkflowRunner()
 		const providerA = new ScriptedProvider([
 			createWorkflowProviderCall('child', 'b'),
@@ -750,7 +750,7 @@ describe('workflow/agent recursion through real providers and runners', () => {
 
 describe('a bound workflow tool runs under the agent authority', () => {
 	it('denies the call when the agent has no authority so the nested run never starts', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const entered = createRecorder<readonly []>()
 		const provider = new ScriptedProvider([
 			createWorkflowProviderCall('child', 'leaf'),
@@ -781,7 +781,7 @@ describe('a bound workflow tool runs under the agent authority', () => {
 	})
 
 	it('runs the same call under an authority that allows it', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const entered = createRecorder<readonly []>()
 		const provider = new ScriptedProvider([
 			createWorkflowProviderCall('child', 'leaf'),
@@ -850,7 +850,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 	})
 
 	it('completes an omitted behavior with native JSON null', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const tool = createWorkflowTool(createNestedWorkflow('omitted'), createWorkflowRunner(), {
 			store,
 		})
@@ -957,7 +957,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 	})
 
 	it('runs a leaf repaired by the draft contract such as a numeric string timeout', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			store,
 		})
@@ -1223,7 +1223,7 @@ describe('createWorkflowTool — tool-through-manager execution', () => {
 
 describe('createWorkflowTool — optional native durable store', () => {
 	it('persists the final snapshot into the provided store on a successful authored run', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			store,
 		})
@@ -1241,7 +1241,7 @@ describe('createWorkflowTool — optional native durable store', () => {
 	})
 
 	it('round-trips the persisted snapshot through the strict contract for restoration', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			store,
 		})
@@ -1254,7 +1254,7 @@ describe('createWorkflowTool — optional native durable store', () => {
 	})
 
 	it('replaces the same stored workflow snapshot deterministically for repeated flat names', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			functions: { one: () => 1, two: () => 2 },
 			store,
@@ -1278,7 +1278,7 @@ describe('createWorkflowTool — optional native durable store', () => {
 	})
 
 	it('stops a depth refusal before native runner persistence runs', async () => {
-		const store = createMemoryWorkflowStore()
+		const store = createInMemoryWorkflowStore()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			store,
 			lineage: buildToolLineageFixture(MAX_WORKFLOW_CHAIN + 1),
@@ -1642,7 +1642,7 @@ describe('createWorkspaceTool — default (in-memory manager constructed)', () =
 
 describe('createWorkspaceTool — explicit store (persistence observable through the store)', () => {
 	it('retrieves a write through the tool from a fresh manager over the same store', async () => {
-		const store = createMemoryWorkspaceStore()
+		const store = createInMemoryWorkspaceStore()
 		const tool = createWorkspaceTool({ store })
 		await tool.execute(
 			{ operation: 'write', path: 'notes.md', content: '# Title' },
@@ -1661,7 +1661,7 @@ describe('createWorkspaceTool — explicit store (persistence observable through
 	})
 
 	it('executes operations when constructed over a store', async () => {
-		const store = createMemoryWorkspaceStore()
+		const store = createInMemoryWorkspaceStore()
 		const tool = createWorkspaceTool({ store })
 		const result = await tool.execute(
 			{ operation: 'write', path: 'a.ts', content: 'x' },
@@ -1710,7 +1710,7 @@ describe('createWorkspaceTool — explicit manager (drives the caller`s manager 
 	})
 
 	it('lets the caller persist edits from a manager built over a store afterwards', async () => {
-		const store = createMemoryWorkspaceStore()
+		const store = createInMemoryWorkspaceStore()
 		const manager = createWorkspaceManager({ store })
 		manager.add({ id: 'w' })
 		const tool = createWorkspaceTool({ manager })
@@ -1740,7 +1740,7 @@ describe('createWorkspaceTool — list projects each file with its text or binar
 
 describe('createWorkspaceTool — precedence: manager wins when BOTH manager and store are given', () => {
 	it('drives the caller-supplied manager without building the store into a competing manager', async () => {
-		const store = createMemoryWorkspaceStore()
+		const store = createInMemoryWorkspaceStore()
 		const manager = createWorkspaceManager()
 		const workspace = manager.add()
 		const tool = createWorkspaceTool({ manager, store })
@@ -2556,7 +2556,7 @@ describe('createAgentTool — abort fold (abort during generate settles per the 
 
 describe('createAgentTool — optional conversation store', () => {
 	it('persists the sub-agent conversation snapshot into the provided store on success', async () => {
-		const backing = createMemoryConversationStore()
+		const backing = createInMemoryConversationStore()
 		const seen = createRecorder<readonly [string]>()
 		const provider = new ScriptedProvider([{ content: 'delegated' }])
 		const registry = createAgentRegistry({ providers: { main: provider } })
@@ -2579,7 +2579,7 @@ describe('createAgentTool — optional conversation store', () => {
 	})
 
 	it('persists two distinct snapshots for two delegations through the same store slot', async () => {
-		const backing = createMemoryConversationStore()
+		const backing = createInMemoryConversationStore()
 		const seen = createRecorder<readonly [string]>()
 		const provider = new ScriptedProvider([{ content: 'first' }, { content: 'second' }])
 		const registry = createAgentRegistry({ providers: { main: provider } })
@@ -3471,9 +3471,9 @@ describe('createDatabaseTool — create', () => {
 		).toEqual({ row: { id: 'generated', name: 'generated item', price: 3, active: true } })
 	})
 
-	it('persists indexes/version and stamps current schema metadata through a real MemoryDriver', async () => {
-		const driver = createMemoryDriver()
-		const store = createMemoryDefinitionStore()
+	it('persists indexes/version and stamps current schema metadata through a real InMemoryDriver', async () => {
+		const driver = createInMemoryDriver()
+		const store = createInMemoryDefinitionStore()
 		const tool = createDatabaseTool({ drivers: { memory: () => driver }, store })
 		await tool.execute(
 			{
@@ -3497,7 +3497,8 @@ describe('createDatabaseTool — create', () => {
 			{ operation: 'add', id: 'shop', table: 'items', row: createItemRow('a') },
 			createTestToolContext(),
 		)
-		if (driver.metadata === undefined) throw new Error('expected MemoryDriver metadata capability')
+		if (driver.metadata === undefined)
+			throw new Error('expected InMemoryDriver metadata capability')
 		const metadata = await driver.metadata()
 		expect(metadata?.version).toBe(2)
 		expect(metadata?.schema).toEqual([
@@ -3517,7 +3518,7 @@ describe('createDatabaseTool — create', () => {
 
 	it('rejects publishing a handle when real definition-store persistence rejects it', async () => {
 		const backing = createDatabase({
-			driver: createMemoryDriver(),
+			driver: createInMemoryDriver(),
 			tables: { definitions: { id: stringShape(), definition: numberShape() } },
 		})
 		const store = new DatabaseDefinitionStore(backing.table('definitions'))
@@ -4315,11 +4316,11 @@ describe('createDatabaseTool — truncation & offset paging', () => {
 
 describe('createDatabaseTool — lazy re-mint over a shared store', () => {
 	it('re-mints the handle on a second tool over the same store and deletes its definition on destroy', async () => {
-		const store = createMemoryDefinitionStore()
+		const store = createInMemoryDefinitionStore()
 		// A shared driver instance (not a fresh one per tool) so the re-minted handle reads the
 		// SAME underlying storage — proving the re-mint itself works, not that it doesn't throw.
-		const sharedDriver = createMemoryDriver()
-		const drivers = createSharedMemoryDrivers(sharedDriver)
+		const sharedDriver = createInMemoryDriver()
+		const drivers = createSharedInMemoryDrivers(sharedDriver)
 		const toolA = createDatabaseTool({ store, drivers })
 		await toolA.execute(
 			{ operation: 'create', id: 'shop', tables: createItemTables() },

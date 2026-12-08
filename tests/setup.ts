@@ -13,7 +13,7 @@ import { belongsTo, createRelationManager, hasMany, hasThrough } from '@orkestre
 import { createToolManager, isToolError, ToolManager } from '@orkestrel/tool'
 import {
 	createDatabaseTool,
-	createMemoryDefinitionStore,
+	createInMemoryDefinitionStore,
 	createWorkflowTool,
 	createWorkspaceTool,
 	DatabaseDefinitionStore,
@@ -26,6 +26,8 @@ import {
 import type {
 	AgentInterface,
 	AgentResult,
+	AgentRunOptions,
+	AgentStreamInterface,
 	AuthorityInterface,
 	Message,
 	ProviderDelta,
@@ -59,7 +61,7 @@ import type {
 	WorkflowStoreInterface,
 } from '@orkestrel/workflow'
 import { createAgent, createAuthority, createScope, ProviderAbortError } from '@orkestrel/agent'
-import { createDatabase, createMemoryDriver, MemoryDriver } from '@orkestrel/database'
+import { createDatabase, createInMemoryDriver, InMemoryDriver } from '@orkestrel/database'
 import { createWorkflowRunner } from '@orkestrel/workflow'
 import type {
 	FileInterface,
@@ -81,7 +83,7 @@ import { filterMatrixDistinct, waitForDelay } from '@orkestrel/test'
  */
 export function createTestDatabase(): DatabaseInterface {
 	return createDatabase({
-		driver: createMemoryDriver(),
+		driver: createInMemoryDriver(),
 		tables: {},
 	})
 }
@@ -365,13 +367,13 @@ export class MalformedAgent implements AgentInterface {
 		return this.#agent.context
 	}
 
-	generate(): Promise<AgentResult> {
-		const result: AgentResult = { content: 'valid-to-types', partial: false }
+	generate<T = unknown>(_options?: AgentRunOptions<T>): Promise<AgentResult<T>> {
+		const result: AgentResult<T> = { content: 'valid-to-types', partial: false }
 		Object.defineProperty(result, 'content', { enumerable: true, value: 7 })
 		return Promise.resolve(result)
 	}
 
-	stream(options?: Parameters<AgentInterface['stream']>[0]): ReturnType<AgentInterface['stream']> {
+	stream<T = unknown>(options?: AgentRunOptions<T>): AgentStreamInterface<T> {
 		return this.#agent.stream(options)
 	}
 
@@ -563,7 +565,7 @@ export function createItemRow(
 
 export function buildItemsHandle(): DatabaseInterface {
 	return createDatabase({
-		driver: createMemoryDriver(),
+		driver: createInMemoryDriver(),
 		tables: {
 			items: {
 				id: stringShape(),
@@ -576,7 +578,7 @@ export function buildItemsHandle(): DatabaseInterface {
 }
 
 /** Injects a fault on the first junction deletion while retaining real memory storage. */
-export class JunctionFaultDriver extends MemoryDriver {
+export class JunctionFaultDriver extends InMemoryDriver {
 	readonly #fault: Error
 	#removals = 0
 
@@ -608,7 +610,7 @@ export class JunctionFaultDriver extends MemoryDriver {
 
 export function buildRelationDatabase(
 	name?: string,
-	driver: DriverInterface = createMemoryDriver(),
+	driver: DriverInterface = createInMemoryDriver(),
 ): DatabaseInterface {
 	return createDatabase({
 		driver,
@@ -689,7 +691,7 @@ export function createOpaqueLeafRegistry(): WorkflowRegistry {
 	return { leaf: () => 'leaf' }
 }
 /** Keeps a shared real driver available to separately minted database handles. */
-export function createSharedMemoryDrivers(
+export function createSharedInMemoryDrivers(
 	driver: DriverInterface,
 ): Readonly<Record<string, () => DriverInterface>> {
 	return { memory: () => driver }
@@ -733,7 +735,7 @@ export function buildDatabaseStoreWithTable(): {
 } {
 	const columns = { id: stringShape(), definition: rawShape({}) }
 	const database = createDatabase({
-		driver: createMemoryDriver(),
+		driver: createInMemoryDriver(),
 		tables: { definitions: columns },
 	})
 	const table: TableInterface<DatabaseDefinitionRow> = database.table('definitions')
@@ -1374,12 +1376,12 @@ export async function collectDatabaseDispatchCases(): Promise<readonly MatrixCas
 		for (const operationKind of DATABASE_DISPATCH_AXES.operation) {
 			for (const locationKind of DATABASE_DISPATCH_AXES.location) {
 				for (const driverKind of DATABASE_DISPATCH_AXES.driver) {
-					const store = createMemoryDefinitionStore()
+					const store = createInMemoryDefinitionStore()
 					const tables: TableSpec = {
 						items: { columns: { id: 'string', name: 'string' } },
 					}
 					const cachedDb = createDatabase({
-						driver: createMemoryDriver(),
+						driver: createInMemoryDriver(),
 						tables: { items: { id: stringShape(), name: stringShape() } },
 					})
 					if (locationKind === 'stored') {
@@ -1393,7 +1395,7 @@ export async function collectDatabaseDispatchCases(): Promise<readonly MatrixCas
 						readonly: readonlyMode === 'on',
 						store,
 						...(locationKind === 'cached' ? { databases: { shop: cachedDb } } : {}),
-						drivers: { memory: createMemoryDriver },
+						drivers: { memory: createInMemoryDriver },
 					})
 					const input: JSONRecord =
 						operationKind === 'create'

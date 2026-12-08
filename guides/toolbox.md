@@ -30,19 +30,19 @@ Source: [`src/core`](../src/core) (the tool factories) and [`src/server`](../src
 | `createAnswerTool`              | function | `(options: AnswerToolOptions) => ToolInterface`                                                                     | Builds an LLM-callable answer tool — the answer side of the terminal seam. It lists the forms addressed to `AnswerToolOptions.to`, or answers one of them by id.                                                                                                                                                                                       |
 | `createDatabaseTool`            | function | `(options?: DatabaseToolOptions) => ToolInterface`                                                                  | Builds an LLM-callable database tool — it creates, queries, and mutates `@orkestrel/database` databases through one `operation`-discriminated call (matching `createWorkspaceTool`'s single-tool-many-operations shape).                                                                                                                               |
 | `createRelationTool`            | function | `(options: RelationToolOptions) => ToolInterface`                                                                   | Builds an LLM-callable relation tool — it traverses and edits `@orkestrel/relation` relationships through one `operation`-discriminated call (matching `createDatabaseTool`'s single-tool-many-operations shape).                                                                                                                                      |
-| `createMemoryDefinitionStore`   | function | `() => DefinitionStoreInterface`                                                                                    | Creates the in-memory `DefinitionStoreInterface` — a process-lifetime `Map` of database definitions, the default store the database and relation tools persist their `DatabaseDefinition` configs through.                                                                                                                                             |
-| `createDatabaseDefinitionStore` | function | `(driver?: DriverInterface) => DefinitionStoreInterface`                                                            | Creates a `DefinitionStoreInterface` backed by one table of the `@orkestrel/database` layer — the driver-pluggable twin of `createMemoryDefinitionStore`, storing each database's definition as one opaque JSON column.                                                                                                                                |
+| `createInMemoryDefinitionStore` | function | `() => DefinitionStoreInterface`                                                                                    | Creates the in-memory `DefinitionStoreInterface` — a process-lifetime `Map` of database definitions, the default store the database and relation tools persist their `DatabaseDefinition` configs through.                                                                                                                                             |
+| `createDatabaseDefinitionStore` | function | `(driver?: DriverInterface) => DefinitionStoreInterface`                                                            | Creates a `DefinitionStoreInterface` backed by one table of the `@orkestrel/database` layer — the driver-pluggable twin of `createInMemoryDefinitionStore`, storing each database's definition as one opaque JSON column.                                                                                                                              |
 | `createInferTool`               | function | `(options?: InferToolOptions) => ToolInterface`                                                                     | Builds a standalone LLM-callable tool that infers a JSON Schema from example values — the utility half of the bridge from an existing API or database into an MCP tool (the other half, `createEndpointTool`, wraps one concrete endpoint).                                                                                                            |
 | `createEndpointTool`            | function | `(definition: EndpointDefinition, options?: EndpointToolOptions) => ToolInterface`                                  | Wraps one concrete endpoint (`EndpointDefinition`) as an LLM-callable `ToolInterface` — the endpoint half of the bridge from an existing API or database into an MCP tool (the other half, `createInferTool`, is a standalone inference utility).                                                                                                      |
 
 ### Stores
 
-Concrete `DefinitionStoreInterface` implementations (AGENTS' Stores rule, point-access mold): `MemoryDefinitionStore` the in-memory default, `DatabaseDefinitionStore` the driver-pluggable twin over one `@orkestrel/database` table. They implement the same `get` / `set` / `delete` contract over different backing storage, and differ within it: the memory store copies on write and on read, while the table-backed store narrows an untrusted stored blob and refuses a malformed one.
+Concrete `DefinitionStoreInterface` implementations (AGENTS' Stores rule, point-access mold): `InMemoryDefinitionStore` the in-memory default, `DatabaseDefinitionStore` the driver-pluggable twin over one `@orkestrel/database` table. They implement the same `get` / `set` / `delete` contract over different backing storage, and differ within it: the memory store copies on write and on read, while the table-backed store narrows an untrusted stored blob and refuses a malformed one.
 
-| Name                      | Kind  | Signature                                                                        | Summary                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ------------------------- | ----- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MemoryDefinitionStore`   | class | `new () => DefinitionStoreInterface`                                             | Represents the in-memory `DefinitionStoreInterface` — a process-lifetime `Map` of `DatabaseDefinition`s keyed by database id, the default store `createMemoryDefinitionStore` builds. It implements the same `DefinitionStoreInterface` contract as `DatabaseDefinitionStore`: this store copies on write and on read; the table-backed store narrows an untrusted stored blob and refuses a malformed one. |
-| `DatabaseDefinitionStore` | class | `new (table: TableInterface<DatabaseDefinitionRow>) => DefinitionStoreInterface` | Represents a `DefinitionStoreInterface` backed by one table of the `@orkestrel/database` layer — a database's durable config state is a row, so persistence reduces to keyed point-access (`get` / `set` / `delete`) over a `TableInterface`, the driver-pluggable twin of the plain-`Map` `MemoryDefinitionStore`.                                                                                         |
+| Name                      | Kind  | Signature                                                                        | Summary                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------- | ----- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `InMemoryDefinitionStore` | class | `new () => DefinitionStoreInterface`                                             | Represents the in-memory `DefinitionStoreInterface` — a process-lifetime `Map` of `DatabaseDefinition`s keyed by database id, the default store `createInMemoryDefinitionStore` builds. It implements the same `DefinitionStoreInterface` contract as `DatabaseDefinitionStore`: this store copies on write and on read; the table-backed store narrows an untrusted stored blob and refuses a malformed one. |
+| `DatabaseDefinitionStore` | class | `new (table: TableInterface<DatabaseDefinitionRow>) => DefinitionStoreInterface` | Represents a `DefinitionStoreInterface` backed by one table of the `@orkestrel/database` layer — a database's durable config state is a row, so persistence reduces to keyed point-access (`get` / `set` / `delete`) over a `TableInterface`, the driver-pluggable twin of the plain-`Map` `InMemoryDefinitionStore`.                                                                                         |
 
 ### Resolvers
 
@@ -247,7 +247,7 @@ The POST endpoint takes `{ id, values }` and holds the body exactly to `terminal
 
 ## Methods
 
-Every `create*Tool` factory returns a plain `ToolInterface` (`@orkestrel/tool`'s type — its method surface is documented in [`tool.md`](tool.md), not re-documented here). `createToolFunction` returns a plain `WorkflowFunction`; `createAgentFunction` returns the compatible metadata-bearing `AgentFunction`; `createWorkflowFunctions` returns the frozen composed registry. The `WorkspaceManagerInterface` / `WorkflowRunnerInterface` / `AgentRegistryInterface` a caller supplies are likewise defined and documented upstream. `DefinitionStoreInterface` is the point-access persistence seam `MemoryDefinitionStore` / `DatabaseDefinitionStore` implement; the lifecycle classes expose their minimal orchestration methods directly.
+Every `create*Tool` factory returns a plain `ToolInterface` (`@orkestrel/tool`'s type — its method surface is documented in [`tool.md`](tool.md), not re-documented here). `createToolFunction` returns a plain `WorkflowFunction`; `createAgentFunction` returns the compatible metadata-bearing `AgentFunction`; `createWorkflowFunctions` returns the frozen composed registry. The `WorkspaceManagerInterface` / `WorkflowRunnerInterface` / `AgentRegistryInterface` a caller supplies are likewise defined and documented upstream. `DefinitionStoreInterface` is the point-access persistence seam `InMemoryDefinitionStore` / `DatabaseDefinitionStore` implement; the lifecycle classes expose their minimal orchestration methods directly.
 
 #### `DefinitionStoreInterface`
 
@@ -257,7 +257,7 @@ Every `create*Tool` factory returns a plain `ToolInterface` (`@orkestrel/tool`'s
 | `set`    | `Promise<void>`                            | Inserts or replaces a definition under its own `id`, taking no separate id argument.                                                                |
 | `delete` | `Promise<void>`                            | Drops the definition for `id`, treating an absent id as a no-op that never throws.                                                                  |
 
-#### `MemoryDefinitionStore`
+#### `InMemoryDefinitionStore`
 
 | Method   | Returns                                    | Summary                                                                             |
 | -------- | ------------------------------------------ | ----------------------------------------------------------------------------------- |
@@ -290,13 +290,13 @@ Construct the resolver over a caller-owned handle map, a driver registry, and a 
 ```ts
 import type { DatabaseInterface } from '@orkestrel/database'
 import type { DefinitionStoreInterface } from '@orkestrel/toolbox'
-import { createMemoryDriver } from '@orkestrel/database'
+import { createInMemoryDriver } from '@orkestrel/database'
 import { DatabaseResolver } from '@orkestrel/toolbox'
 
 declare const database: DatabaseInterface
 declare const store: DefinitionStoreInterface
 
-const resolver = new DatabaseResolver(new Map(), { memory: createMemoryDriver }, undefined, store)
+const resolver = new DatabaseResolver(new Map(), { memory: createInMemoryDriver }, undefined, store)
 resolver.has('shop')
 resolver.set('shop', database)
 resolver.get('shop')
@@ -348,7 +348,7 @@ Before shape branching or property reads, the handler snapshots untrusted `args`
 
 19. **`DatabaseToolOptions.readonly` gates every mutating operation up front.** When `true`, `createDatabaseTool` throws a typed `TOOL` `ToolboxError` for `'create'` / `'add'` / `'set'` / `'update'` / `'remove'` / `'destroy'` before resolving a database or touching storage — the non-mutating operations (`'tables'` / `'get'` / `'records'` / `'count'` / `'aggregate'`) are unaffected. The exported `DATABASE_TOOL_MUTATIONS` membership list is a runtime-frozen readonly array, so a consumer cannot mutate it to skip this gate. There is no equivalent gate on `createRelationTool` — its `'link'` / `'unlink'` writes are ungated (relation-tool callers rely on the underlying database's own access controls, if any).
 
-20. **A `DatabaseDefinition` is config-only and round-trips through a `DefinitionStoreInterface` — never a live handle.** `createDatabaseTool`'s `'create'` persists `{ id, driver, tables, primary?, indexes?, version? }` (never the constructed `DatabaseInterface`) when `options.store` is supplied, and publishes the new live handle to its resolver only after persistence succeeds. Every other operation lazily `resolve`s an uncached id by reading the definition back and reconstructing a live database from it (`createDatabase` and `expandTables`) — the live handle itself is cached only in-process (`Map<string, DatabaseInterface>`), reconstructed fresh on the next process from the stored config. `primary` and `indexes` are paired schema metadata, while `version` is the positive-integer target stamp a versioning driver writes after first use when it implements paired `metadata` / `stamp` capabilities. `@orkestrel/database`'s `isDatabaseDefinition` is the boundary guard a `DefinitionStoreInterface` applies to an untrusted persisted blob before trusting it, exact on its owned keys and held to `databaseDefinitionShape` and `databaseDefinitionContract`. `MemoryDefinitionStore` structured-clones definitions on copy-in and copy-out; `DatabaseDefinitionStore` stores one opaque JSON column in a `@orkestrel/database` table and narrows it back with `isDatabaseDefinition` on read. Only a missing row reads as `undefined`: a present row whose blob fails the guard throws a `DATABASE` `ToolboxError` that names the id, the first fault, and the remedy, with `databaseDefinitionContract.audit`'s faults in `context.faults`, and a row that names another id throws the same code naming the id it holds and the id it must hold, so a later `create` stops instead of overwriting it, and `set` refuses what `get` would, so no row is written that `get` refuses. `store.delete` reads nothing, so it clears such a row. Read the row through your own table to migrate it. They implement the same `get` / `set` / `delete` contract; only the memory store prevents caller mutation from aliasing stored state on its own, because the table-backed store's isolation follows from its driver.
+20. **A `DatabaseDefinition` is config-only and round-trips through a `DefinitionStoreInterface` — never a live handle.** `createDatabaseTool`'s `'create'` persists `{ id, driver, tables, primary?, indexes?, version? }` (never the constructed `DatabaseInterface`) when `options.store` is supplied, and publishes the new live handle to its resolver only after persistence succeeds. Every other operation lazily `resolve`s an uncached id by reading the definition back and reconstructing a live database from it (`createDatabase` and `expandTables`) — the live handle itself is cached only in-process (`Map<string, DatabaseInterface>`), reconstructed fresh on the next process from the stored config. `primary` and `indexes` are paired schema metadata, while `version` is the positive-integer target stamp a versioning driver writes after first use when it implements paired `metadata` / `stamp` capabilities. `@orkestrel/database`'s `isDatabaseDefinition` is the boundary guard a `DefinitionStoreInterface` applies to an untrusted persisted blob before trusting it, exact on its owned keys and held to `databaseDefinitionShape` and `databaseDefinitionContract`. `InMemoryDefinitionStore` structured-clones definitions on copy-in and copy-out; `DatabaseDefinitionStore` stores one opaque JSON column in a `@orkestrel/database` table and narrows it back with `isDatabaseDefinition` on read. Only a missing row reads as `undefined`: a present row whose blob fails the guard throws a `DATABASE` `ToolboxError` that names the id, the first fault, and the remedy, with `databaseDefinitionContract.audit`'s faults in `context.faults`, and a row that names another id throws the same code naming the id it holds and the id it must hold, so a later `create` stops instead of overwriting it, and `set` refuses what `get` would, so no row is written that `get` refuses. `store.delete` reads nothing, so it clears such a row. Read the row through your own table to migrate it. They implement the same `get` / `set` / `delete` contract; only the memory store prevents caller mutation from aliasing stored state on its own, because the table-backed store's isolation follows from its driver.
 
 21. **The relation tool's `include` is a flat dot-path list, capped by `RelationToolOptions.depth`.** `'load'` / `'find'` accept `include?: string[]` — each path a dot-separated chain of relation names (`'contacts.account'`) — expanded by `expandInclude` into a live `@orkestrel/relation` `Include` tree; a longer path subsumes a shorter sibling's bare `true` (`['contacts', 'contacts.account']` → `{ contacts: { account: true } }`). A path exceeding `depth` segments (default `RELATION_TOOL_DEPTH`), or carrying an empty segment (a leading/trailing/doubled `.`), throws a typed `TOOL` `ToolboxError` before any query runs, and a `depth` that is not a positive safe integer throws `TOOL` at construction. `resolveRelationManager` resolves which registered `RelationManagerInterface` a call addresses (an explicit `manager` miss, or an omitted one with other-than-exactly-one registered, throws typed `TOOL`); `resolveRelationModel` resolves `model` against it the same way.
 
@@ -400,7 +400,7 @@ Hand the tool a native workflow store, run the wrapped definition, and rebuild t
 ```ts
 import { createWorkflowTool } from '@orkestrel/toolbox'
 import {
-	createMemoryWorkflowStore,
+	createInMemoryWorkflowStore,
 	createWorkflowRunner,
 	createRestoredWorkflow,
 } from '@orkestrel/workflow'
@@ -411,7 +411,7 @@ const definition: WorkflowDefinition = {
 	name: 'Ingest',
 	phases: [{ id: 'load', name: 'Load', tasks: [{ id: 'read', name: 'Read' }] }],
 }
-const store = createMemoryWorkflowStore()
+const store = createInMemoryWorkflowStore()
 const runner = createWorkflowRunner()
 const tool = createWorkflowTool(definition, runner, { store })
 
@@ -428,10 +428,10 @@ Build the workspace tool over a store, then write a file and read it back throug
 
 ```ts
 import { createWorkspaceTool } from '@orkestrel/toolbox'
-import { createMemoryWorkspaceStore } from '@orkestrel/workspace'
+import { createInMemoryWorkspaceStore } from '@orkestrel/workspace'
 import { createToolManager } from '@orkestrel/tool'
 
-const store = createMemoryWorkspaceStore()
+const store = createInMemoryWorkspaceStore()
 const tool = createWorkspaceTool({ store }) // builds a fresh manager over `store`
 
 const tools = createToolManager()
@@ -514,12 +514,12 @@ Supply a conversation store, and each delegation's conversation is persisted und
 
 ```ts
 import { createAgentTool } from '@orkestrel/toolbox'
-import { createAgentRegistry, createMemoryConversationStore } from '@orkestrel/agent'
+import { createAgentRegistry, createInMemoryConversationStore } from '@orkestrel/agent'
 import { createToolManager } from '@orkestrel/tool'
 
 declare const registry: ReturnType<typeof createAgentRegistry> // seeded with a `providers` pool
 
-const store = createMemoryConversationStore()
+const store = createInMemoryConversationStore()
 const tool = createAgentTool(registry, { provider: 'openai', store }) // persists each delegation
 
 const tools = createToolManager()
@@ -834,11 +834,11 @@ Swap the in-memory definition store for the table-backed twin without changing t
 import {
 	createDatabaseDefinitionStore,
 	createDatabaseTool,
-	createMemoryDefinitionStore,
+	createInMemoryDefinitionStore,
 } from '@orkestrel/toolbox'
 import { createToolManager } from '@orkestrel/tool'
 
-const memory = createMemoryDefinitionStore() // in-memory Map-backed default
+const memory = createInMemoryDefinitionStore() // in-memory Map-backed default
 const durable = createDatabaseDefinitionStore() // one @orkestrel/database table (in-memory driver by default)
 
 const tool = createDatabaseTool({ store: memory })
@@ -1134,7 +1134,7 @@ the signal only where it has cancellable work to abandon.
 - [`tests/src/core/compilers.test.ts`](../tests/src/core/compilers.test.ts) — the `TableSpec` column DSL compiled through a real `createContract` gate: every `ColumnPrimitive` accepting its own values and rejecting the others, `optional: true` admitting an absent column, `optional: false` staying required, integer separated from number, and multiple tables compiled independently.
 - [`tests/src/core/shapers.test.ts`](../tests/src/core/shapers.test.ts) — every advertised shape, including valid samples of every database operation arm, create-time `primary` / `indexes` / `version`, query inputs, single/array row-key forms, and malformed metadata rejection.
 - [`tests/src/core/errors.test.ts`](../tests/src/core/errors.test.ts) — `ToolboxError` carrying its `code` and its optional `context`, and `isToolboxError` narrowing a caught value (accepting a real instance, rejecting a plain `Error` / non-error value).
-- [`tests/src/core/stores/MemoryDefinitionStore.test.ts`](../tests/src/core/stores/MemoryDefinitionStore.test.ts) — the memory twin against the shared `DefinitionStoreInterface` contract: round-trip, replacement, deletion, absent-id no-op, optional-metadata, and nested copy-isolation scenarios.
+- [`tests/src/core/stores/InMemoryDefinitionStore.test.ts`](../tests/src/core/stores/InMemoryDefinitionStore.test.ts) — the memory twin against the shared `DefinitionStoreInterface` contract: round-trip, replacement, deletion, absent-id no-op, optional-metadata, and nested copy-isolation scenarios.
 - [`tests/src/core/stores/DatabaseDefinitionStore.test.ts`](../tests/src/core/stores/DatabaseDefinitionStore.test.ts) — the database twin against the same contract scenarios, plus database-backed-only cases covering the default in-memory driver, and a malformed stored blob or a row naming another id throwing a `DATABASE` `ToolboxError` on `get`, a malformed definition refused by `set` before any write, and `delete` clearing such a row.
 - [`tests/src/server/factories.test.ts`](../tests/src/server/factories.test.ts) — `createTerminalRoutes` returning exactly the GET and POST records, in that order, sharing one path.
 - [`tests/src/server/terminals/TerminalBridge.test.ts`](../tests/src/server/terminals/TerminalBridge.test.ts) — the bridge's own handlers, driven through the routes the factory projects: construction refusing a missing or malformed `token`, `keepalive`, or `limit`; the GET route replaying every pending form as a `pending` frame then live-forwarding `pending` / `expire` events scoped to `name`, arming a keepalive `: ` comment ping through an injected `timer` that re-validates the connection's presented token on every tick (a `TerminalToken` function that starts rejecting mid-stream tears the stream down through the shared teardown and does not re-arm; a static string token is a no-op across ticks), ending the stream (unsubscribing and cancelling the keepalive) on the request's `AbortSignal` firing, and `401`/`404` on a token mismatch / unknown `name`; the POST route reading the body capped at `options.limit` bytes and parsing the JSON body and routing it through `manager.answer` — `200` and the JSON `Result` on success, `413` an over-limit body (a lying small `Content-Length` on a big streamed body still capped, `manager.answer` never called), `400` invalid JSON, `422` a non-`{ id, values }` body (an undeclared key included, carrying its faults) or a `'unknown'`/`'rejected'` answer result, `404` an unknown `name` or a `'target'` answer result, `401` on a token mismatch; mount-churn pressure (50 sequential GET connect→abort cycles) proving zero leaked keepalive timers / manager listener subscriptions and no ghost duplicate `pending` frames; POST fuzz pressure over malformed/invalid-shape bodies, unknown endpoint, bad token, and an expired id; and consumer-side stream-close self-heal — a live `pending` event or a keepalive tick arriving on a stream closed without the request `AbortSignal` ever firing runs the same teardown the abort path runs (listeners detached, keepalive cancelled), never re-arming or leaking.
