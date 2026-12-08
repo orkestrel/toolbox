@@ -84,31 +84,31 @@
 		"test:tree": "vitest run --config vite.config.ts --no-cache --project tree"
 	},
 	"dependencies": {
-		"@orkestrel/agent": "^0.0.53",
+		"@orkestrel/agent": "^0.0.54",
 		"@orkestrel/contract": "^0.0.29",
-		"@orkestrel/database": "^0.0.31",
-		"@orkestrel/form": "^0.0.23",
-		"@orkestrel/relation": "^0.0.30",
-		"@orkestrel/server": "^0.0.33",
-		"@orkestrel/terminal": "^0.0.32",
-		"@orkestrel/tool": "^0.0.28",
-		"@orkestrel/workflow": "^0.0.34",
-		"@orkestrel/workspace": "^0.0.24"
+		"@orkestrel/database": "^0.0.32",
+		"@orkestrel/form": "^0.0.24",
+		"@orkestrel/relation": "^0.0.31",
+		"@orkestrel/server": "^0.0.34",
+		"@orkestrel/terminal": "^0.0.33",
+		"@orkestrel/tool": "^0.0.29",
+		"@orkestrel/workflow": "^0.0.35",
+		"@orkestrel/workspace": "^0.0.25"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.2",
-		"@orkestrel/guide": "^0.0.37",
-		"@orkestrel/probe": "^0.0.35",
-		"@orkestrel/scaffold": "^0.0.156",
-		"@orkestrel/test": "^0.0.55",
+		"@orkestrel/guide": "^0.0.38",
+		"@orkestrel/probe": "^0.0.36",
+		"@orkestrel/scaffold": "^0.0.159",
+		"@orkestrel/test": "^0.0.57",
 		"@types/node": "^24.19.4",
-		"oxfmt": "^0.81.0",
-		"oxlint": "^1.96.0",
+		"oxfmt": "^0.82.0",
+		"oxlint": "1.96.0",
 		"typescript": "^7.0.2",
 		"vite": "^8.4.1",
 		"vitest": "^5.1.2"
 	},
 	"engines": {
-		"node": "^22.18.0 || >=24.4.0"
+		"node": ">=22.18.0"
 	}
 }
