@@ -1,4 +1,4 @@
-import type { ColumnSpec, DatabaseDefinition } from '@src/core'
+import type { ColumnSpec, DatabaseDefinition } from '@orkestrel/database'
 import { createDatabaseDefinitionStore, isToolboxError } from '@src/core'
 import { captureToolboxFailure } from '../../../setup.js'
 import { createTestDefinition, buildDatabaseStoreWithTable } from '../../../setup.js'
@@ -76,7 +76,7 @@ describe('DatabaseDefinitionStore — DefinitionStoreInterface conformance', () 
 		}
 		const primary: Record<string, string> = { items: 'id' }
 		const indexes: Record<string, string[][]> = { items: [['name'], ['name', 'price']] }
-		const definition = { id: 'shop', driver: 'memory', tables, primary, indexes, version: 3.5 }
+		const definition = { id: 'shop', driver: 'memory', tables, primary, indexes, version: 3 }
 
 		const store = createDatabaseDefinitionStore()
 		await store.set(definition)

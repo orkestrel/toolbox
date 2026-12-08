@@ -13,12 +13,11 @@ import type {
 import type {
 	Condition,
 	ConditionConnector,
+	DatabaseDefinition,
 	DatabaseInterface,
 	DriverInterface,
-	IndexMap,
 	KeyFunction,
 	OrderDirection,
-	PrimaryMap,
 	QueryInput,
 } from '@orkestrel/database'
 import type { RelationManagerInterface } from '@orkestrel/relation'
@@ -456,49 +455,7 @@ export interface AnswerToolOptions {
 	readonly description?: string
 }
 
-// === Database definition (config-only)
-
-/** Represents one column's declared primitive — a shorthand, or `integer` for a whole-number `number`. */
-export type ColumnPrimitive = 'string' | 'integer' | 'number' | 'boolean'
-
-/**
- * Represents one table column's spec — either a bare {@link ColumnPrimitive} shorthand, or
- * `{ primitive, optional }` when the column may be absent from a row.
- */
-export type ColumnSpec =
-	| ColumnPrimitive
-	| Readonly<{ readonly primitive: ColumnPrimitive; readonly optional?: boolean }>
-
-/**
- * Represents a database's table layout — one entry per table, each a flat map of column name to
- * {@link ColumnSpec}. The small-model-facing DSL {@link import('./compilers.js').expandTables}
- * compiles into an `@orkestrel/database` `TableMap`.
- */
-export type TableSpec = Readonly<
-	Record<string, Readonly<{ readonly columns: Readonly<Record<string, ColumnSpec>> }>>
->
-
-/**
- * Represents one database's config-only definition — an `id`, a `driver`, and a {@link TableSpec},
- * with optional `primary`, `indexes`, and `version` schema configuration.
- *
- * @remarks
- * A `DatabaseDefinition` is never a live handle — it is the durable, serializable config a
- * {@link DefinitionStoreInterface} persists and a tool factory turns into a real
- * `@orkestrel/database` `DatabaseInterface` (through `createDatabase` and {@link import('./compilers.js').expandTables})
- * on demand. `primary` maps table names to primary-key columns; `indexes` maps table names to
- * index column groups; `version` opts a capable driver into open-time schema reconciliation.
- */
-export interface DatabaseDefinition {
-	readonly id: string
-	readonly driver: string
-	readonly tables: TableSpec
-	readonly primary?: PrimaryMap
-	readonly indexes?: IndexMap
-	readonly version?: number
-}
-
-/** Represents one opaque persisted row — the shape a definition-row-backed `TableInterface` store reads/writes; `definition` is narrowed with {@link import('./validators.js').isDatabaseDefinition} on read. */
+/** Represents one opaque persisted row — the shape a definition-row-backed `TableInterface` store reads/writes; `definition` is narrowed with `@orkestrel/database`'s `isDatabaseDefinition` on read. */
 export interface DatabaseDefinitionRow {
 	readonly id: string
 	readonly definition: unknown

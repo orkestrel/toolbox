@@ -16,7 +16,6 @@ import type {
 	AgentToolArguments,
 	AgentToolOptions,
 	AnswerToolOptions,
-	DatabaseDefinition,
 	DatabaseDefinitionRow,
 	DatabaseToolOptions,
 	DefinitionStoreInterface,
@@ -31,7 +30,12 @@ import type {
 	WorkspaceOperation,
 	WorkspaceToolOptions,
 } from './types.js'
-import type { DatabaseInterface, DriverInterface, TableInterface } from '@orkestrel/database'
+import type {
+	DatabaseDefinition,
+	DatabaseInterface,
+	DriverInterface,
+	TableInterface,
+} from '@orkestrel/database'
 import { agentResultToJSON, filterAllowList } from '@orkestrel/agent'
 import { createWorkspaceManager, isTextContent, rangeOf } from '@orkestrel/workspace'
 import { createTool, ToolError } from '@orkestrel/tool'
@@ -1149,7 +1153,7 @@ export function createDatabaseDefinitionStore(
  * `{ memory: () => createMemoryDriver() }`); any other operation addressing an uncached id falls
  * back to {@link import('./types.js').DatabaseToolOptions.store} (an unknown id throws a typed
  * `TOOL` {@link import('./errors.js').ToolboxError}). When a `store` is configured, `'create'`
- * persists the new {@link import('./types.js').DatabaseDefinition} and `'destroy'` deletes it.
+ * persists the new `DatabaseDefinition` (`@orkestrel/database`) and `'destroy'` deletes it.
  *
  * `'records'` clamps its `query` to
  * {@link import('./types.js').DatabaseToolOptions.limit} (default
@@ -1169,7 +1173,7 @@ export function createDatabaseDefinitionStore(
  * guards passes through unwrapped.
  *
  * A lazily re-minted database over the default in-memory driver yields an empty database — only
- * the {@link import('./types.js').DatabaseDefinition} schema persists in `store`, never rows;
+ * the `DatabaseDefinition` schema persists in `store`, never rows;
  * durable rows need a persistent driver factory registered in
  * {@link import('./types.js').DatabaseToolOptions.drivers}. `'destroy'` closes whatever handle is
  * cached for the id, including an embedder-supplied

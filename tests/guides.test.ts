@@ -69,9 +69,6 @@ await new GuideCommand({
 		expandInclude,
 		extendLineage,
 		isAgentFunction,
-		isIndexMap,
-		isPrimaryMap,
-		isTableSpec,
 		isToolboxError,
 		isWorkflowLineage,
 		createWorkspaceTool,
@@ -225,9 +222,6 @@ await new GuideCommand({
 		})
 
 		it('returns what the comments claim in the refusal fence', () => {
-			expect(isTableSpec({ items: { columns: { id: 'string' } } })).toBe(true)
-			expect(isPrimaryMap({ items: 'id' })).toBe(true)
-			expect(isIndexMap({ items: [['id']] })).toBe(true)
 			const amount = createContract(objectShape({ amount: numberShape() }))
 			expect(requireToolCall(amount, { amount: '3' })).toEqual({ amount: 3 })
 			const { schema } = createContract(

@@ -11,6 +11,7 @@ import {
 	stringShape,
 	unionShape,
 } from '@orkestrel/contract'
+import { indexesShape, primaryShape, tableSpecShape } from '@orkestrel/database'
 import { MAX_TIMER_MS } from '@orkestrel/workflow'
 
 // === Prompt / answer shapes (createPromptTool / createAnswerTool call args)
@@ -355,68 +356,6 @@ export const workspaceToolShape = unionShape(
 
 // === Database tool shape
 
-/** Describes a {@link import('./types.js').ColumnPrimitive} literal — the leaf {@link columnSpecShape} wraps. */
-export const columnPrimitiveShape = literalShape(['string', 'integer', 'number', 'boolean'], {
-	description: 'A column primitive: "string" | "integer" | "number" | "boolean".',
-})
-
-/** Describes a {@link import('./types.js').ColumnSpec} — a bare {@link columnPrimitiveShape}, or `{ primitive, optional }`. */
-export const columnSpecShape = unionShape(
-	columnPrimitiveShape,
-	objectShape({
-		primitive: columnPrimitiveShape,
-		optional: optionalShape(
-			booleanShape({ description: 'Whether the column may be absent from a row.' }),
-		),
-	}),
-)
-
-/** Describes a {@link import('./types.js').TableSpec} — table name to `{ columns }`, each column a {@link columnSpecShape}. */
-export const tableSpecShape = recordShape(
-	objectShape({
-		columns: recordShape(columnSpecShape, {
-			description: 'Column name to its primitive or its { primitive, optional } spec.',
-		}),
-	}),
-	{ description: 'Table name to its column layout.' },
-)
-
-/** Describes a {@link import('./types.js').DatabaseDefinition}'s `primary` map — table name to its primary-key column. */
-export const primaryShape = recordShape(stringShape({ min: 1 }), {
-	description: 'Table name to its primary-key column.',
-})
-
-/** Describes a {@link import('./types.js').DatabaseDefinition}'s `indexes` map — table name to its index column groups. */
-export const indexesShape = recordShape(
-	arrayShape(
-		arrayShape(stringShape({ min: 1 }), {
-			min: 1,
-			description: 'One nonempty index group of column names.',
-		}),
-		{ description: 'Zero or more index groups declared for the table.' },
-	),
-	{ description: 'Table name to its index column groups.' },
-)
-
-/**
- * Describes a stored {@link import('./types.js').DatabaseDefinition} exactly: the owned record
- * {@link import('./stores/DatabaseDefinitionStore.js').DatabaseDefinitionStore} reads and writes.
- *
- * @remarks
- * {@link import('./validators.js').isDatabaseDefinition} is the guard the store runs, and a lockstep
- * test holds it to this shape. The compiled contract fills a refusal's faults.
- */
-export const definitionShape = objectShape({
-	id: stringShape({ min: 1, description: 'The database id.' }),
-	driver: stringShape({ min: 1, description: 'The registered driver key.' }),
-	tables: tableSpecShape,
-	primary: optionalShape(primaryShape),
-	indexes: optionalShape(indexesShape),
-	version: optionalShape(
-		numberShape({ description: 'The schema version for open-time reconciliation.' }),
-	),
-})
-
 /**
  * Describes one key value for the database tool and the relation tool — a string or number; the
  * array form (multiple keys, positional) resolves first, so an array argument is read as many keys
@@ -506,9 +445,8 @@ export const queryShape = objectShape({
  * `'records'`, `'count'`, `'aggregate'`, `'add'`, `'set'`, `'update'`, `'remove'`, and `'destroy'`.
  *
  * @remarks
- * Every arm carries `id` (the database id). `'create'` carries `tables` (the
- * {@link import('./types.js').TableSpec} column DSL, compiled through
- * {@link import('./compilers.js').expandTables}); `'get'` / `'update'` / `'remove'` carry `key`
+ * Every arm carries `id` (the database id). `'create'` carries `tables` (`@orkestrel/database`'s
+ * `TableSpec` column DSL, compiled through {@link import('./compilers.js').expandTables}); `'get'` / `'update'` / `'remove'` carry `key`
  * (one key or an array of keys, positional); `'add'` / `'set'` carry `row` (one row or an array of
  * rows); `'update'` also carries `changes` (a loose partial row); `'records'` / `'count'` /
  * `'aggregate'` carry an optional `query` (the serialized form — `values` is always an array,
@@ -525,7 +463,11 @@ export const databaseToolShape = unionShape(
 		primary: optionalShape(primaryShape),
 		indexes: optionalShape(indexesShape),
 		version: optionalShape(
-			numberShape({ description: 'The schema version for open-time reconciliation.' }),
+			integerShape({
+				min: 1,
+				max: Number.MAX_SAFE_INTEGER,
+				description: 'The schema version for open-time reconciliation.',
+			}),
 		),
 	}),
 	objectShape({

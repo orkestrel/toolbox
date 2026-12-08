@@ -1,6 +1,5 @@
-import type { TableMap } from '@orkestrel/database'
+import type { ColumnPrimitive, ColumnSpec, TableMap, TableSpec } from '@orkestrel/database'
 import type { ContractShape } from '@orkestrel/contract'
-import type { ColumnPrimitive, ColumnSpec, TableSpec } from './types.js'
 import {
 	booleanShape,
 	integerShape,
@@ -15,8 +14,8 @@ import {
 // walk over the spec, and the `compileColumn` / `compileColumnPrimitive` leaves it maps with.
 
 /**
- * Compiles a {@link TableSpec} into the `@orkestrel/database` {@link TableMap} it configures —
- * each {@link ColumnSpec} maps to the matching primitive shaper (`'string'` → `stringShape()`,
+ * Compiles a `TableSpec` into the `@orkestrel/database` {@link TableMap} it configures —
+ * each `ColumnSpec` maps to the matching primitive shaper (`'string'` → `stringShape()`,
  * `'integer'` → `integerShape()`, `'number'` → `numberShape()`, `'boolean'` → `booleanShape()`),
  * wrapped in `optionalShape` when the column declares `optional: true`. Total, pure.
  *
@@ -36,7 +35,7 @@ export function expandTables(spec: TableSpec): TableMap {
 }
 
 /**
- * Compiles one {@link ColumnSpec} into its `@orkestrel/database` column shape — the per-column leaf
+ * Compiles one `ColumnSpec` into its `@orkestrel/database` column shape — the per-column leaf
  * {@link expandTables} maps over.
  *
  * @param spec - The column spec to compile

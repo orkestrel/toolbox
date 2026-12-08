@@ -1,18 +1,3 @@
-import { createContract } from '@orkestrel/contract'
-import {
-	columnPrimitiveShape,
-	columnSpecShape,
-	tableSpecShape,
-	primaryShape,
-	indexesShape,
-	definitionContract,
-	isColumnPrimitive,
-	isColumnSpec,
-	isTableSpec,
-	isPrimaryMap,
-	isIndexMap,
-	isDatabaseDefinition,
-} from '@src/core'
 import {
 	isArray,
 	isRecord,
@@ -48,18 +33,15 @@ import type {
 	ProviderResult,
 } from '@orkestrel/agent'
 import type {
+	DatabaseDefinition,
 	DatabaseInterface,
 	TableInterface,
 	DriverInterface,
 	Key,
 	OperationOptions,
-} from '@orkestrel/database'
-import type {
-	DatabaseDefinition,
-	DatabaseDefinitionRow,
-	DefinitionStoreInterface,
 	TableSpec,
-} from '@src/core'
+} from '@orkestrel/database'
+import type { DatabaseDefinitionRow, DefinitionStoreInterface } from '@src/core'
 import type { JSONRecord } from '@orkestrel/contract'
 import type { TimerHandler, TerminalManagerInterface } from '@orkestrel/terminal'
 import type {
@@ -107,7 +89,7 @@ export function createTestDatabase(): DatabaseInterface {
 /**
  * Builds the ONE full {@link DatabaseDefinition} fixture the definition-store twins both assert
  * against — mixed column forms, a `primary` map, single- and multi-column `indexes`, and a
- * non-integer `version`, so a round-trip proves every field survives rather than only the flat
+ * positive integer `version`, so a round-trip proves every field survives rather than only the flat
  * ones (AGENTS' no-mocks rule — one shared data builder, not a per-file hand-roll).
  *
  * @param id - The definition id; defaults to `shop`
@@ -128,115 +110,9 @@ export function createTestDefinition(id = 'shop'): DatabaseDefinition {
 		},
 		primary: { items: 'id' },
 		indexes: { items: [['name'], ['name', 'price']] },
-		version: 3.5,
+		version: 3,
 	}
 }
-
-/** Represents one value the definition guard and its shape must agree on. */
-export interface DefinitionCase {
-	readonly label: string
-	readonly value: unknown
-	readonly valid: boolean
-}
-
-/** Holds the values the definition guard and its shape are compared over, each with its verdict. */
-export const DEFINITION_CASES: readonly DefinitionCase[] = Object.freeze([
-	{ label: 'full', value: createTestDefinition(), valid: true },
-	{ label: 'minimal', value: { id: 'a', driver: 'b', tables: {} }, valid: true },
-	{
-		label: 'null prototype',
-		value: Object.assign(Object.create(null), { id: 'a', driver: 'b', tables: {} }),
-		valid: true,
-	},
-	{ label: 'zero version', value: { id: 'a', driver: 'b', tables: {}, version: 0 }, valid: true },
-	{
-		label: 'negative version',
-		value: { id: 'a', driver: 'b', tables: {}, version: -1 },
-		valid: true,
-	},
-	{
-		label: 'empty index list',
-		value: { id: 'a', driver: 'b', tables: {}, indexes: { t: [] } },
-		valid: true,
-	},
-	{
-		label: 'object column',
-		value: { id: 'a', driver: 'b', tables: { t: { columns: { c: { primitive: 'number' } } } } },
-		valid: true,
-	},
-	{
-		label: 'undeclared key',
-		value: { id: 'a', driver: 'b', tables: {}, summary: 'x' },
-		valid: false,
-	},
-	{ label: 'obsolete keys', value: { id: 'a', driver: 'b', tables: {}, keys: {} }, valid: false },
-	{
-		label: 'own undefined optional',
-		value: { id: 'a', driver: 'b', tables: {}, version: undefined },
-		valid: false,
-	},
-	{ label: 'empty id', value: { id: '', driver: 'b', tables: {} }, valid: false },
-	{ label: 'empty driver', value: { id: 'a', driver: '', tables: {} }, valid: false },
-	{ label: 'missing tables', value: { id: 'a', driver: 'b' }, valid: false },
-	{
-		label: 'table with no columns',
-		value: { id: 'a', driver: 'b', tables: { t: {} } },
-		valid: false,
-	},
-	{
-		label: 'table with a stray key',
-		value: { id: 'a', driver: 'b', tables: { t: { columns: {}, note: 'x' } } },
-		valid: false,
-	},
-	{
-		label: 'unknown primitive',
-		value: { id: 'a', driver: 'b', tables: { t: { columns: { c: 'text' } } } },
-		valid: false,
-	},
-	{
-		label: 'column with a stray key',
-		value: {
-			id: 'a',
-			driver: 'b',
-			tables: { t: { columns: { c: { primitive: 'string', x: 1 } } } },
-		},
-		valid: false,
-	},
-	{
-		label: 'empty primary',
-		value: { id: 'a', driver: 'b', tables: {}, primary: { t: '' } },
-		valid: false,
-	},
-	{
-		label: 'empty index group',
-		value: { id: 'a', driver: 'b', tables: {}, indexes: { t: [[]] } },
-		valid: false,
-	},
-	{
-		label: 'empty index column',
-		value: { id: 'a', driver: 'b', tables: {}, indexes: { t: [['']] } },
-		valid: false,
-	},
-	{
-		label: 'NaN version',
-		value: { id: 'a', driver: 'b', tables: {}, version: Number.NaN },
-		valid: false,
-	},
-	{
-		label: 'infinite version',
-		value: { id: 'a', driver: 'b', tables: {}, version: Number.POSITIVE_INFINITY },
-		valid: false,
-	},
-	{
-		label: 'string version',
-		value: { id: 'a', driver: 'b', tables: {}, version: '1' },
-		valid: false,
-	},
-	{ label: 'null', value: null, valid: false },
-	{ label: 'array', value: [], valid: false },
-	{ label: 'string', value: 'shop', valid: false },
-	{ label: 'date', value: new Date(0), valid: false },
-])
 
 /**
  * Creates the execution context an uncancelled direct `ToolInterface.execute` call receives.
@@ -895,57 +771,6 @@ export function buildWorkspaceSeed(): readonly FileInterface[] {
 			state: 'modified',
 		}),
 	]
-}
-
-/** Builds structural guard implication cases. */
-export function buildToolboxContractCases() {
-	return [
-		{
-			name: 'column primitive',
-			wire: createContract(columnPrimitiveShape),
-			guard: isColumnPrimitive,
-			positive: 'string',
-			negative: 'date',
-		},
-		{
-			name: 'column spec',
-			wire: createContract(columnSpecShape),
-			guard: isColumnSpec,
-			positive: { primitive: 'integer', optional: true },
-			negative: { primitive: 'date' },
-		},
-		{
-			name: 'table spec',
-			wire: createContract(tableSpecShape),
-			guard: isTableSpec,
-			positive: { users: { columns: { id: 'integer' } } },
-			negative: { users: {} },
-		},
-		{
-			name: 'primary',
-			wire: createContract(primaryShape),
-			guard: isPrimaryMap,
-			positive: { users: 'id' },
-			negative: { users: '' },
-		},
-		{
-			name: 'indexes',
-			wire: createContract(indexesShape),
-			guard: isIndexMap,
-			positive: { users: [['id']] },
-			negative: { users: [[]] },
-		},
-		{
-			name: 'definition',
-			wire: definitionContract,
-			guard: isDatabaseDefinition,
-			positive: { id: 'shop', driver: 'memory', tables: {} },
-			negative: { id: '', driver: 'memory', tables: {} },
-		},
-	].map((row) => ({
-		...row,
-		direction: (value: unknown) => !row.wire.is(value) || row.guard(value),
-	}))
 }
 
 // ── Workspace desk: the workspace tool under an Agent caller ─────────────────

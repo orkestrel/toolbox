@@ -3,7 +3,6 @@ import {
 	answerToolShape,
 	completeDraft,
 	databaseToolShape,
-	definitionShape,
 	promptToolShape,
 	relationToolShape,
 	workflowDraftShape,
@@ -470,33 +469,6 @@ describe('workspaceToolShape — a name the workspace cannot address refuses', (
 	})
 })
 
-describe('definitionShape — a stored definition, exactly', () => {
-	const contract = createContract(definitionShape)
-
-	it('accepts a full and a minimal definition', () => {
-		expect(
-			contract.is({
-				id: 'shop',
-				driver: 'memory',
-				tables: { items: { columns: { id: 'string' } } },
-				primary: { items: 'id' },
-				indexes: { items: [['id']] },
-				version: 2.5,
-			}),
-		).toBe(true)
-		expect(contract.is({ id: 'shop', driver: 'memory', tables: {} })).toBe(true)
-	})
-
-	it('reports an undeclared key at the root and inside a table', () => {
-		expect(contract.audit({ id: 'shop', driver: 'memory', tables: {}, keys: {} })).toEqual([
-			{ reason: 'extra', path: ['keys'] },
-		])
-		expect(
-			contract.audit({ id: 'shop', driver: 'memory', tables: { a: { columns: {}, note: 'x' } } }),
-		).toEqual([{ reason: 'extra', path: ['tables', 'a', 'note'] }])
-	})
-})
-
 describe('databaseToolShape — the operation-discriminated union', () => {
 	const contract = createContract(databaseToolShape)
 
@@ -516,7 +488,7 @@ describe('databaseToolShape — the operation-discriminated union', () => {
 				},
 				primary: { users: 'username' },
 				indexes: { users: [['username']] },
-				version: 1.5,
+				version: 2,
 			},
 		],
 		['tables', { operation: 'tables', id: 'db1' }],
@@ -677,6 +649,9 @@ describe('databaseToolShape — the operation-discriminated union', () => {
 		expect(contract.is({ ...base, indexes: { users: [[]] } })).toBe(false)
 		expect(contract.is({ ...base, indexes: { users: [['']] } })).toBe(false)
 		expect(contract.is({ ...base, indexes: { users: 'id' } })).toBe(false)
+		expect(contract.is({ ...base, version: 0 })).toBe(false)
+		expect(contract.is({ ...base, version: -1 })).toBe(false)
+		expect(contract.is({ ...base, version: 1.5 })).toBe(false)
 		expect(contract.is({ ...base, version: Number.NaN })).toBe(false)
 		expect(contract.is({ ...base, version: Number.POSITIVE_INFINITY })).toBe(false)
 	})

@@ -1,15 +1,10 @@
-import type {
-	DatabaseDefinition,
-	DatabaseDefinitionRow,
-	DefinitionStoreInterface,
-} from '../types.js'
+import type { DatabaseDefinitionRow, DefinitionStoreInterface } from '../types.js'
 import type { AuditFault } from '@orkestrel/contract'
-import type { TableInterface } from '@orkestrel/database'
+import type { DatabaseDefinition, TableInterface } from '@orkestrel/database'
 import { describeFaults, preview } from '@orkestrel/contract'
-import { definitionContract } from '../contracts.js'
+import { databaseDefinitionContract, isDatabaseDefinition } from '@orkestrel/database'
 import { ToolboxError } from '../errors.js'
 import { describeDefinitionMismatch, describeDefinitionRefusal, limitRefusal } from '../helpers.js'
-import { isDatabaseDefinition } from '../validators.js'
 
 /**
  * Represents a {@link DefinitionStoreInterface} backed by one table of the `@orkestrel/database` layer — a
@@ -35,7 +30,7 @@ import { isDatabaseDefinition } from '../validators.js'
  *   writes the row `{ id: definition.id, definition }`, and first refuses what `get` would refuse,
  *   so no row is written that `get` cannot read.
  * - **`get(id)` resolves the stored definition for an id**, narrowing the opaque JSON column back
- *   to a {@link DatabaseDefinition} ({@link import('../validators.js').isDatabaseDefinition} — the
+ *   to a `DatabaseDefinition` (`@orkestrel/database`'s `isDatabaseDefinition` — the
  *   boundary narrow for an untrusted storage read), or `undefined` if no row is stored. A present
  *   row whose blob is malformed or names another id throws, because reading it as absent would let
  *   a later `set` overwrite it.
@@ -84,7 +79,7 @@ export class DatabaseDefinitionStore implements DefinitionStoreInterface {
 		// `audit` runs only after the guard refused, to fill the faults.
 		const definition = row.definition
 		if (!isDatabaseDefinition(definition)) {
-			const faults = definitionContract.audit(definition)
+			const faults = databaseDefinitionContract.audit(definition)
 			throw new ToolboxError('DATABASE', describeDefinitionRefusal(id, faults), { id, faults })
 		}
 		if (definition.id !== id) {
@@ -109,11 +104,11 @@ export class DatabaseDefinitionStore implements DefinitionStoreInterface {
 	async set(definition: DatabaseDefinition): Promise<void> {
 		if (!isDatabaseDefinition(definition)) {
 			const unchecked: unknown = definition
-			const faults = definitionContract.audit(unchecked)
+			const faults = databaseDefinitionContract.audit(unchecked)
 			throw new ToolboxError(
 				'DATABASE',
 				limitRefusal(
-					`a definition store writes only a complete definition; correct each line and call set again:\n${describeFaults(faults, definitionContract.schema)}`,
+					`a definition store writes only a complete definition; correct each line and call set again:\n${describeFaults(faults, databaseDefinitionContract.schema)}`,
 				),
 				{ faults },
 			)

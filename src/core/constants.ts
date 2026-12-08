@@ -368,7 +368,7 @@ export const DATABASE_TOOL_SUMMARY =
 /**
  * Holds the description {@link import('./factories.js').createDatabaseTool} advertises — a
  * multi-line guide that teaches a small model the operation list, the serialized query form, and
- * the {@link import('./types.js').TableSpec} column DSL.
+ * `@orkestrel/database`'s `TableSpec` column DSL.
  *
  * @remarks
  * The query form is deliberately serialized (never fluent) — every condition is a flat object

@@ -1,4 +1,4 @@
-import type { ColumnSpec, DatabaseDefinition } from '@src/core'
+import type { ColumnSpec, DatabaseDefinition } from '@orkestrel/database'
 import { createMemoryDefinitionStore } from '@src/core'
 import { createTestDefinition } from '../../../setup.js'
 import { describe, expect, it } from 'vitest'
@@ -70,7 +70,7 @@ describe('MemoryDefinitionStore — DefinitionStoreInterface conformance', () =>
 		}
 		const primary: Record<string, string> = { items: 'id' }
 		const indexes: Record<string, string[][]> = { items: [['name'], ['name', 'price']] }
-		const definition = { id: 'shop', driver: 'memory', tables, primary, indexes, version: 3.5 }
+		const definition = { id: 'shop', driver: 'memory', tables, primary, indexes, version: 3 }
 
 		const store = createMemoryDefinitionStore()
 		await store.set(definition)

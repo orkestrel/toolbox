@@ -17,7 +17,6 @@ import {
 	buildRelationManager,
 	buildShiftingCaller,
 	buildTerminals,
-	buildToolboxContractCases,
 	buildToolLineageFixture,
 	buildUnreadableCallers,
 	buildWorkflowLineageFixture,
@@ -113,7 +112,7 @@ describe('setup', () => {
 			},
 			primary: { items: 'id' },
 			indexes: { items: [['name'], ['name', 'price']] },
-			version: 3.5,
+			version: 3,
 		})
 		expect(namedDefinition.id).toBe('warehouse')
 	})
@@ -386,11 +385,6 @@ describe('setup', () => {
 		expect(SECRET_SEED['secret.md']).toBe(DESK_TEXT.secret)
 		expect(LOOKALIKE_PATHS).toContain('./notes.md')
 		expect(LOOKALIKE_SEED['./notes.md']).toBe('Lookalike at ./notes.md.')
-
-		for (const row of buildToolboxContractCases()) {
-			expect(row.direction(row.positive)).toBe(true)
-			expect(row.direction(row.negative)).toBe(true)
-		}
 
 		const desk = seedWorkspaceDesk(createWorkspaceManager())
 		expect(collectWorkspaceText(desk.orders)).toEqual(ORDERS_SEED)

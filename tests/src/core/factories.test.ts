@@ -3481,7 +3481,7 @@ describe('createDatabaseTool — create', () => {
 				id: 'shop',
 				tables: createItemTables(),
 				indexes: { items: [['active'], ['name', 'price']] },
-				version: 2.5,
+				version: 2,
 			},
 			createTestToolContext(),
 		)
@@ -3490,7 +3490,7 @@ describe('createDatabaseTool — create', () => {
 			driver: 'memory',
 			tables: createItemTables(),
 			indexes: { items: [['active'], ['name', 'price']] },
-			version: 2.5,
+			version: 2,
 		})
 
 		await tool.execute(
@@ -3499,7 +3499,7 @@ describe('createDatabaseTool — create', () => {
 		)
 		if (driver.metadata === undefined) throw new Error('expected MemoryDriver metadata capability')
 		const metadata = await driver.metadata()
-		expect(metadata?.version).toBe(2.5)
+		expect(metadata?.version).toBe(2)
 		expect(metadata?.schema).toEqual([
 			{
 				name: 'items',

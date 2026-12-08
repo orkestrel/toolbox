@@ -1,4 +1,5 @@
-import type { DatabaseDefinition, DefinitionStoreInterface } from '../types.js'
+import type { DatabaseDefinition } from '@orkestrel/database'
+import type { DefinitionStoreInterface } from '../types.js'
 
 /**
  * Represents the in-memory {@link DefinitionStoreInterface} — a process-lifetime `Map` of
