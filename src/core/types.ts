@@ -561,6 +561,45 @@ export interface DatabaseToolOptions {
 }
 
 /**
+ * Represents the options a database resolver takes — the driver registry, the optional initial
+ * live handles, the optional key generator, and the optional definition store.
+ *
+ * @remarks
+ * - `databases` — optional live `DatabaseInterface` handles (`@orkestrel/database`) to seed the
+ *   resolver's cache with, keyed by database id; the same key and shape as
+ *   {@link DatabaseToolOptions}. Omitted starts the cache empty.
+ * - `drivers` — registry of driver-name to `() => DriverInterface` factories a stored
+ *   definition's `driver` resolves against.
+ * - `generator` — the optional `KeyFunction` (`@orkestrel/database`) every newly constructed
+ *   database receives. Omitted delegates to the database's default generator.
+ * - `store` — the optional {@link DefinitionStoreInterface} a miss in the live handles resolves
+ *   through. Omitted means no stored definitions.
+ */
+export interface DatabaseResolverOptions {
+	readonly databases?: Readonly<Record<string, DatabaseInterface>>
+	readonly drivers: Readonly<Record<string, () => DriverInterface>>
+	readonly generator?: KeyFunction
+	readonly store?: DefinitionStoreInterface
+}
+
+/**
+ * Represents the behavior of a database resolver — a cached live handle per database id, built
+ * on a miss from the id's stored definition.
+ */
+export interface DatabaseResolverInterface {
+	/** Determines whether a live database is cached by id. */
+	has(id: string): boolean
+	/** Reads a cached database without consulting the definition store. */
+	get(id: string): DatabaseInterface | undefined
+	/** Caches a live database by id. */
+	set(id: string, database: DatabaseInterface): void
+	/** Removes a cached live database by id. */
+	delete(id: string): void
+	/** Resolves a live database by id — the cached handle, else one constructed from its stored definition; an unknown id throws. */
+	resolve(id: string): Promise<DatabaseInterface>
+}
+
+/**
  * Represents the options for {@link import('./factories.js').createRelationTool} — the required
  * live `RelationManagerInterface` registry a call addresses, the row cap, and the `include` depth
  * cap.

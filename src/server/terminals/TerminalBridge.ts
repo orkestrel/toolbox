@@ -1,21 +1,25 @@
 import type { AuditFault, ContractInterface, Infer } from '@orkestrel/contract'
 import type { TerminalManagerInterface, TimerHandler } from '@orkestrel/terminal'
 import type {
+	TerminalBridgeInterface,
 	TerminalRoute,
 	TerminalRouteContext,
 	TerminalRoutesOptions,
 	TerminalToken,
 } from '../types.js'
+import { isPositiveSafeInteger } from '@orkestrel/agent'
 import { defaultTimer, HEADER_TOKEN } from '@orkestrel/terminal'
 import { isFieldValue, isFormValues } from '@orkestrel/form'
 import {
 	createContract,
-	isFiniteNumber,
+	defaultOption,
 	isFunction,
 	isInstance,
 	isNonEmptyString,
 	parseJSON,
 	preview,
+	requiredOption,
+	resolveOptions,
 } from '@orkestrel/contract'
 import {
 	collectRequestBody,
@@ -24,19 +28,36 @@ import {
 	DEFAULT_BODY_LIMIT,
 } from '@orkestrel/server'
 import { describeFaults } from '@orkestrel/contract'
-import { limitRefusal, resolveBound, ToolboxError } from '@src/core'
-import { TERMINAL_KEEPALIVE_MS, TERMINAL_ROUTES_PATH } from '../constants.js'
+import { buildOptionRefusal, limitRefusal } from '@src/core'
+import {
+	TERMINAL_KEEPALIVE_LIMIT,
+	TERMINAL_KEEPALIVE_MS,
+	TERMINAL_ROUTES_PATH,
+} from '../constants.js'
 import { terminalAnswerShape } from '../shapers.js'
+import { isTerminalKeepalive } from '../validators.js'
 import { TerminalConnection } from './TerminalConnection.js'
 
 /**
  * Bridges a terminal manager onto the wire — owns the shared route options, the token gate, and
  * the bound GET stream and POST answer handlers.
  *
- * Not exported from the `@orkestrel/toolbox/server` barrel — reach this behaviour through
- * `createTerminalRoutes`.
+ * @remarks
+ * `createTerminalRoutes` wraps this class; construct it directly to hold the bridge and project its
+ * routes later. The constructor refuses a missing or malformed `token`, a `keepalive` that is not a
+ * positive finite number, and a `limit` that is not a positive safe integer.
+ *
+ * @example
+ * ```ts
+ * import { TerminalBridge } from '@orkestrel/toolbox/server'
+ * import { createTerminalManager } from '@orkestrel/terminal'
+ *
+ * const manager = createTerminalManager()
+ * manager.add('assistant')
+ * const routes = new TerminalBridge(manager, { token: 'secret' }).routes()
+ * ```
  */
-export class TerminalBridge {
+export class TerminalBridge implements TerminalBridgeInterface {
 	readonly #manager: TerminalManagerInterface
 	readonly #path: string
 	readonly #token: TerminalToken
@@ -58,26 +79,39 @@ export class TerminalBridge {
 	 */
 	constructor(manager: TerminalManagerInterface, options: TerminalRoutesOptions) {
 		// An untyped caller can omit the options, which is the same refusal as omitting the token.
-		const token = options?.token
-		if (!isNonEmptyString(token) && !isFunction(token)) {
-			throw new ToolboxError(
-				'TOOL',
-				`terminal routes need a token; received ${preview(token)}; pass token: 'SECRET' to compare the ${HEADER_TOKEN} header, a function to decide each value, or token: () => true to leave the routes open`,
-			)
-		}
-		const keepalive = options.keepalive ?? TERMINAL_KEEPALIVE_MS
-		if (!isFiniteNumber(keepalive) || keepalive <= 0) {
-			throw new ToolboxError(
-				'TOOL',
-				`terminal keepalive must be a positive finite number of milliseconds; received ${preview(keepalive)}; omit it for the default ${String(TERMINAL_KEEPALIVE_MS)}`,
-			)
-		}
+		const resolved = resolveOptions(
+			options,
+			{
+				path: defaultOption(isNonEmptyString, TERMINAL_ROUTES_PATH, {
+					limit: 'a non-empty :name-templated path',
+				}),
+				token: requiredOption(
+					(value): value is TerminalToken => isNonEmptyString(value) || isFunction(value),
+					{
+						limit: `a non-empty string compared with the ${HEADER_TOKEN} header, or a function deciding each value; pass token: () => true to leave the routes open`,
+					},
+				),
+				keepalive: defaultOption(isTerminalKeepalive, TERMINAL_KEEPALIVE_MS, {
+					limit: TERMINAL_KEEPALIVE_LIMIT,
+				}),
+				timer: defaultOption((value): value is TimerHandler => isFunction(value), defaultTimer, {
+					limit: 'a TimerHandler function',
+				}),
+				limit: defaultOption(isPositiveSafeInteger, DEFAULT_BODY_LIMIT, {
+					limit: 'a positive safe integer of bytes',
+				}),
+			},
+			{
+				door: 'TerminalBridge',
+				refuse: (fault) => buildOptionRefusal('terminal routes', fault),
+			},
+		)
 		this.#manager = manager
-		this.#path = options.path ?? TERMINAL_ROUTES_PATH
-		this.#token = token
-		this.#keepalive = keepalive
-		this.#timer = options.timer ?? defaultTimer
-		this.#limit = resolveBound(options.limit, DEFAULT_BODY_LIMIT, 'terminal body limit')
+		this.#path = resolved.path
+		this.#token = resolved.token
+		this.#keepalive = resolved.keepalive
+		this.#timer = resolved.timer
+		this.#limit = resolved.limit
 		this.#answer = createContract(terminalAnswerShape)
 		this.#accepts = this.#valid.bind(this)
 		this.#get = this.#handleGet.bind(this)
@@ -114,15 +148,14 @@ export class TerminalBridge {
 		if (name === undefined || this.#manager.terminal(name) === undefined) {
 			return new Response(null, { status: 404 })
 		}
-		const connection = new TerminalConnection(
-			this.#manager,
+		const connection = new TerminalConnection(this.#manager, {
 			name,
 			request,
-			createStream(),
-			this.#accepts,
-			this.#timer,
-			this.#keepalive,
-		)
+			stream: createStream(),
+			token: this.#accepts,
+			timer: this.#timer,
+			keepalive: this.#keepalive,
+		})
 		return connection.open()
 	}
 

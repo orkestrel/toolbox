@@ -9,7 +9,7 @@ import { createStream } from '@orkestrel/server'
 import { createTerminalManager, HEADER_TOKEN } from '@orkestrel/terminal'
 import { filterMatrixDistinct, resolveMatrix, resolveRoot, waitForDelay } from '@orkestrel/test'
 import { readMatrix } from '@orkestrel/test/server'
-import { TerminalConnection } from '../src/server/terminals/TerminalConnection.js'
+import { TerminalConnection } from '@src/server'
 import { cpSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -263,15 +263,14 @@ export class TerminalConnectionScenarioContext {
 			headers: { [HEADER_TOKEN]: 'secret' },
 			signal: this.#controller.signal,
 		})
-		this.#connection = new TerminalConnection(
-			this.#manager,
-			'assistant',
-			this.#request,
-			this.#stream,
-			() => this.#accepted,
-			this.#connTimer.timer,
-			1000,
-		)
+		this.#connection = new TerminalConnection(this.#manager, {
+			name: 'assistant',
+			request: this.#request,
+			stream: this.#stream,
+			token: () => this.#accepted,
+			timer: this.#connTimer.timer,
+			keepalive: 1000,
+		})
 	}
 
 	/** Exposes the observed operation outcome after `act`. */
@@ -435,6 +434,28 @@ export class TerminalConnectionScenarioContext {
 /** Creates a fresh {@link TerminalConnectionScenarioContext} for `executeScenarios`. */
 export function createTerminalConnectionContext(): TerminalConnectionScenarioContext {
 	return new TerminalConnectionScenarioContext()
+}
+
+/**
+ * Constructs a `TerminalConnection` over a manager holding `assistant`, with `patch` laid over a
+ * valid option bag so a guard proof breaks exactly one option; `name` overrides the endpoint.
+ */
+export function constructTerminalConnection(
+	patch: Readonly<Record<string, unknown>>,
+	name = 'assistant',
+): unknown {
+	const manager = createTerminalManager()
+	manager.add('assistant')
+	return Reflect.construct(TerminalConnection, [
+		manager,
+		{
+			name,
+			request: new Request('http://x/terminals/assistant'),
+			stream: createStream(),
+			token: () => true,
+			...patch,
+		},
+	])
 }
 
 /** Builds typed `StateTransition` records for every `(from × event)` cell of `terminal-connection.md`. */

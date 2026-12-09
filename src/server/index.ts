@@ -1,4 +1,7 @@
 export * from './types.js'
 export * from './constants.js'
 export * from './shapers.js'
+export * from './validators.js'
 export * from './factories.js'
+export * from './terminals/TerminalBridge.js'
+export * from './terminals/TerminalConnection.js'

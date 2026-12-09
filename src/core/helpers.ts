@@ -20,7 +20,13 @@ import type { PhaseDraft, TaskDraft, WorkflowDraft, WorkflowSteps } from './type
 import { isTerminalError } from '@orkestrel/terminal'
 import { isDatabaseError } from '@orkestrel/database'
 import { isRelationError } from '@orkestrel/relation'
-import type { AuditFault, ContractInterface, JSONRecord, JSONSchema } from '@orkestrel/contract'
+import type {
+	AuditFault,
+	ContractInterface,
+	JSONRecord,
+	JSONSchema,
+	OptionFault,
+} from '@orkestrel/contract'
 import {
 	attempt,
 	createContract,
@@ -31,6 +37,7 @@ import {
 	isObject,
 	isRecord,
 	matchesExactKeys,
+	pickDefined,
 	preview,
 	renderList,
 	repairValue,
@@ -670,6 +677,49 @@ export function buildArgumentRefusal(
 ): ToolError {
 	const listed = faults.length === 0 ? createContract(schemaToShape(schema)).audit(value) : faults
 	return new ToolError('ARGUMENTS', describeFaults(listed, schema), { faults: listed })
+}
+
+/**
+ * Builds the `TOOL` refusal a class constructor throws for an option fault `resolveOptions` reports.
+ *
+ * @remarks
+ * A `record` fault names the options bag itself and carries no key, so it reads as a bag that is
+ * not a plain record; every other fault names its option key, its reason, and the limit the option
+ * is held to. The context carries the fault's `reason` and, when it has one, its `key`.
+ *
+ * @param subject - The name the refusal gives the class, such as `terminal routes`
+ * @param fault - The fault `resolveOptions` reported
+ * @returns The `ToolboxError` to throw, with code `TOOL` and `{ reason, key? }` in `context`
+ *
+ * @example
+ * ```ts
+ * import { buildOptionRefusal } from '@src/core'
+ *
+ * buildOptionRefusal('terminal routes', { reason: 'record', path: [], received: null }).message
+ * // 'terminal routes refused options (record): expected a plain record; received null'
+ * buildOptionRefusal('terminal routes', {
+ * 	reason: 'invalid',
+ * 	path: ['keepalive'],
+ * 	key: 'keepalive',
+ * 	limit: 'a positive finite number of milliseconds',
+ * 	received: 0,
+ * }).context
+ * // { reason: 'invalid', key: 'keepalive' }
+ * ```
+ */
+export function buildOptionRefusal(subject: string, fault: OptionFault): ToolboxError {
+	if (fault.reason === 'record') {
+		return new ToolboxError(
+			'TOOL',
+			`${subject} refused options (${fault.reason}): expected a plain record; received ${preview(fault.received)}`,
+			{ reason: fault.reason },
+		)
+	}
+	return new ToolboxError(
+		'TOOL',
+		`${subject} refused option ${preview(fault.key)} (${fault.reason}): expected ${fault.limit ?? 'a known option'}; received ${preview(fault.received)}`,
+		pickDefined({ reason: fault.reason, key: fault.key }),
+	)
 }
 
 /**

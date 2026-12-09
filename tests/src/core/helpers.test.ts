@@ -25,6 +25,7 @@ import {
 	tagAgent,
 	ToolboxError,
 	buildArgumentRefusal,
+	buildOptionRefusal,
 	describeDefinitionMismatch,
 	describeDefinitionRefusal,
 	limitRefusal,
@@ -621,6 +622,58 @@ describe('buildArgumentRefusal', () => {
 		const faults: readonly AuditFault[] = [{ reason: 'variant', path: [], variants: 2 }]
 		const error = buildArgumentRefusal(schema, { operation: 'list' }, faults)
 		expect(error.context?.faults).toEqual(faults)
+	})
+})
+
+describe('buildOptionRefusal', () => {
+	it('names the options bag, with no key, for a record fault', () => {
+		const error = buildOptionRefusal('terminal routes', {
+			reason: 'record',
+			path: [],
+			received: null,
+		})
+		expect(error.code).toBe('TOOL')
+		expect(error.message).toBe(
+			'terminal routes refused options (record): expected a plain record; received null',
+		)
+		expect(error.context).toEqual({ reason: 'record' })
+	})
+
+	it('names the key, the reason, and the limit for an invalid option', () => {
+		const error = buildOptionRefusal('terminal routes', {
+			reason: 'invalid',
+			path: ['keepalive'],
+			key: 'keepalive',
+			limit: 'a positive finite number of milliseconds',
+			received: 0,
+		})
+		expect(error.code).toBe('TOOL')
+		expect(error.message).toBe(
+			'terminal routes refused option "keepalive" (invalid): expected a positive finite number of milliseconds; received 0',
+		)
+		expect(error.context).toEqual({ reason: 'invalid', key: 'keepalive' })
+	})
+
+	it('expects a known option for an undeclared key and a missing one', () => {
+		const unknown = buildOptionRefusal('database resolver', {
+			reason: 'unknown',
+			path: ['handles'],
+			key: 'handles',
+			received: {},
+		})
+		expect(unknown.message).toBe(
+			'database resolver refused option "handles" (unknown): expected a known option; received object',
+		)
+		expect(unknown.context).toEqual({ reason: 'unknown', key: 'handles' })
+		const missing = buildOptionRefusal('database resolver', {
+			reason: 'missing',
+			path: ['drivers'],
+			key: 'drivers',
+			limit: 'a record of driver factories keyed by driver name',
+		})
+		expect(missing.message).toContain('refused option "drivers" (missing)')
+		expect(missing.message).toContain('received undefined')
+		expect(missing.context).toEqual({ reason: 'missing', key: 'drivers' })
 	})
 })
 

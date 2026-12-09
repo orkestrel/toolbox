@@ -1,24 +1,43 @@
 import type { DatabaseInterface, DriverInterface, KeyFunction } from '@orkestrel/database'
-import type { DefinitionStoreInterface } from '../types.js'
-import { preview } from '@orkestrel/contract'
+import type {
+	DatabaseResolverInterface,
+	DatabaseResolverOptions,
+	DefinitionStoreInterface,
+} from '../types.js'
+import {
+	defaultOption,
+	isFunction,
+	isObject,
+	isRecord,
+	optionalOption,
+	preview,
+	requiredOption,
+	resolveOptions,
+} from '@orkestrel/contract'
 import { createDatabase } from '@orkestrel/database'
 import { ToolboxError } from '../errors.js'
-import { renderCandidates } from '../helpers.js'
+import { buildOptionRefusal, renderCandidates } from '../helpers.js'
 import { expandTables } from '../compilers.js'
 
 /**
  * Resolves a database definition into a cached live handle for a database tool, over the tool's
  * live handles, its stored definitions, its driver registry, and an optional key generator.
  *
+ * @remarks
+ * `createDatabaseTool` builds one over its `databases`, `drivers`, `generator`, and `store`
+ * options; construct it directly to resolve stored definitions without a tool. The constructor
+ * refuses a missing `drivers` registry and a `generator` that is not a function.
+ *
  * @example
  * ```ts
  * import { DatabaseResolver } from '@orkestrel/toolbox'
+ * import { createInMemoryDriver } from '@orkestrel/database'
  *
- * const resolver = new DatabaseResolver(handles, drivers, generator, store)
- * const database = await resolver.resolve('shop')
+ * const resolver = new DatabaseResolver({ drivers: { memory: createInMemoryDriver } })
+ * console.log(resolver.has('shop')) // false
  * ```
  */
-export class DatabaseResolver {
+export class DatabaseResolver implements DatabaseResolverInterface {
 	readonly #handles: Map<string, DatabaseInterface>
 	readonly #drivers: Readonly<Record<string, () => DriverInterface>>
 	readonly #generator: KeyFunction | undefined
@@ -27,21 +46,46 @@ export class DatabaseResolver {
 	/**
 	 * Creates a database resolver over the tool's live state and optional definition store.
 	 *
-	 * @param handles - Initial live database handles cached by id
-	 * @param drivers - Driver factories keyed by definition driver name
-	 * @param generator - Optional key generator supplied to newly created databases
-	 * @param store - Optional persistent definition store
+	 * @param options - Driver registry, plus optional live handles, key generator, and definition store
+	 * @throws {ToolboxError} Thrown with code `TOOL` for a missing `drivers` registry, a `generator`
+	 *   that is not a function, or any other malformed option
 	 */
-	constructor(
-		handles: ReadonlyMap<string, DatabaseInterface>,
-		drivers: Readonly<Record<string, () => DriverInterface>>,
-		generator?: KeyFunction,
-		store?: DefinitionStoreInterface,
-	) {
-		this.#handles = new Map(handles)
-		this.#drivers = drivers
-		this.#generator = generator
-		this.#store = store
+	constructor(options: DatabaseResolverOptions) {
+		const resolved = resolveOptions(
+			options,
+			{
+				databases: defaultOption(
+					(value): value is Readonly<Record<string, DatabaseInterface>> =>
+						isRecord(value) &&
+						Object.values(value).every(
+							(member) => isObject(member) && isFunction(Reflect.get(member, 'table')),
+						),
+					{},
+					{ limit: 'a record of live databases keyed by id' },
+				),
+				drivers: requiredOption(
+					(value): value is Readonly<Record<string, () => DriverInterface>> =>
+						isRecord(value) && Object.values(value).every(isFunction),
+					{ limit: 'a record of driver factories keyed by driver name' },
+				),
+				generator: optionalOption((value): value is KeyFunction => isFunction(value), {
+					limit: 'a key generator function',
+				}),
+				store: optionalOption(
+					(value): value is DefinitionStoreInterface =>
+						isObject(value) && isFunction(Reflect.get(value, 'get')),
+					{ limit: 'a definition store' },
+				),
+			},
+			{
+				door: 'DatabaseResolver',
+				refuse: (fault) => buildOptionRefusal('database resolver', fault),
+			},
+		)
+		this.#handles = new Map(Object.entries(resolved.databases))
+		this.#drivers = resolved.drivers
+		this.#generator = resolved.generator
+		this.#store = resolved.store
 	}
 
 	/**

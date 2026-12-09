@@ -4,7 +4,7 @@ import { DEFAULT_BODY_LIMIT } from '@orkestrel/server'
 import { HEADER_TOKEN } from '@orkestrel/terminal'
 import { createTerminalManager } from '@orkestrel/terminal'
 import { isToolboxError } from '@src/core'
-import { createTerminalRoutes } from '@src/server'
+import { createTerminalRoutes, TerminalBridge } from '@src/server'
 import { captureToolboxFailure, createTestTimer, ToolboxValue } from '../../../setup.js'
 import {
 	readAvailable,
@@ -15,8 +15,8 @@ import {
 import { describe, expect, it } from 'vitest'
 
 // tests/src/server/terminals/TerminalBridge.test.ts — mirrors src/server/terminals/TerminalBridge.ts.
-// The bridge's own handlers are invoked DIRECTLY, through the routes `createTerminalRoutes`
-// projects, against a real `createTerminalManager` (`@orkestrel/terminal`) for deterministic
+// The bridge's own handlers are invoked through the routes `createTerminalRoutes` projects, and
+// through `new TerminalBridge(...)` where a proof constructs it directly, against a real `createTerminalManager` (`@orkestrel/terminal`) for deterministic
 // coverage (AGENTS' no-mocks rule); an injected, controllable `TimerHandler` drives the SSE
 // keepalive without wall-clock timing.
 
@@ -29,9 +29,27 @@ describe('TerminalBridge — construction refuses what would leave the routes op
 			)
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
 			const text = error instanceof Error ? error.message : ''
-			expect(text).toContain('terminal routes need a token')
+			expect(text).toContain('terminal routes refused option "token"')
 			expect(text).toContain('token: () => true')
 			expect(text).toContain(HEADER_TOKEN)
+			expect(isToolboxError(error) ? error.context : undefined).toEqual({
+				reason: 'missing',
+				key: 'token',
+			})
+		}
+	})
+
+	it('refuses an options bag that is not a record, naming the bag', async () => {
+		const manager = createTerminalManager()
+		for (const options of [null, 5, 'options', []]) {
+			const error = await captureToolboxFailure(() =>
+				Reflect.construct(TerminalBridge, [manager, options]),
+			)
+			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
+			expect(isToolboxError(error) ? error.context : undefined).toEqual({ reason: 'record' })
+			expect(error instanceof Error ? error.message : '').toContain(
+				'terminal routes refused options (record): expected a plain record',
+			)
 		}
 	})
 
@@ -79,8 +97,33 @@ describe('TerminalBridge — construction refuses what would leave the routes op
 			)
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
 			expect(error instanceof Error ? error.message : '').toContain('positive finite number')
+			expect(isToolboxError(error) ? error.context : undefined).toEqual({
+				reason: 'invalid',
+				key: 'keepalive',
+			})
 		}
 		expect(createTerminalRoutes(manager, { token: () => true, keepalive: 0.5 })).toHaveLength(2)
+	})
+
+	it('projects the same GET and POST routes when constructed directly', () => {
+		const manager = createTerminalManager()
+		const routes = new TerminalBridge(manager, { token: 'secret' }).routes()
+		expect(routes.map((route) => route.method)).toEqual(['GET', 'POST'])
+		expect(routes.map((route) => route.path)).toEqual(['/terminals/:name', '/terminals/:name'])
+	})
+
+	it('refuses an undeclared option key and an empty path', async () => {
+		const manager = createTerminalManager()
+		for (const { extra, reason, key } of [
+			{ extra: { accepts: true }, reason: 'unknown', key: 'accepts' },
+			{ extra: { path: '' }, reason: 'invalid', key: 'path' },
+		]) {
+			const error = await captureToolboxFailure(() =>
+				Reflect.construct(TerminalBridge, [manager, { token: () => true, ...extra }]),
+			)
+			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
+			expect(isToolboxError(error) ? error.context : undefined).toEqual({ reason, key })
+		}
 	})
 })
 

@@ -1,3 +1,4 @@
+import type { SSEStreamInterface } from '@orkestrel/server'
 import type { TimerHandler } from '@orkestrel/terminal'
 
 // Server-package types — the structural route contract this barrel returns, kept local (never
@@ -74,4 +75,47 @@ export interface TerminalRoutesOptions {
 	readonly keepalive?: number
 	readonly timer?: TimerHandler
 	readonly limit?: number
+}
+
+/**
+ * Represents the behavior of a terminal bridge — the shared route options, token gate, and bound
+ * GET stream and POST answer handlers of one terminal manager projected onto the wire.
+ */
+export interface TerminalBridgeInterface {
+	/** Projects the bound GET stream route followed by the POST answer route. */
+	routes(): readonly TerminalRoute[]
+}
+
+/**
+ * Represents the behavior of one terminal SSE connection — replay, subscriptions, keepalive, and
+ * teardown over a single request.
+ */
+export interface TerminalConnectionInterface {
+	/** Opens the connection by replaying pending forms, subscribing, and arming keepalive handling; repeat calls return the same response. */
+	open(): Response
+}
+
+/**
+ * Represents the options a terminal connection takes beside its terminal manager — the endpoint,
+ * request, stream, and token validator needed to stream one terminal endpoint over one request.
+ *
+ * @remarks
+ * - `name` — the terminal endpoint this connection streams.
+ * - `request` — the request whose abort signal owns the connection lifetime; its
+ *   `x-orkestrel-token` header is the presented token re-validated on every keepalive tick.
+ * - `stream` — the open `SSEStreamInterface` (`@orkestrel/server`) the connection writes to.
+ * - `token` — the presented-token validator the keepalive tick calls with the request's
+ *   `x-orkestrel-token` header value (`undefined` when absent); a throw is treated as rejection.
+ * - `timer` — the {@link TimerHandler} driving the keepalive interval. Defaults to the host
+ *   `setTimeout`/`clearTimeout` pair (`defaultTimer`).
+ * - `keepalive` — the keepalive interval in milliseconds, a positive finite number. Defaults to
+ *   {@link import('./constants.js').TERMINAL_KEEPALIVE_MS}.
+ */
+export interface TerminalConnectionOptions {
+	readonly name: string
+	readonly request: Request
+	readonly stream: SSEStreamInterface
+	readonly token: (value: string | undefined) => boolean
+	readonly timer?: TimerHandler
+	readonly keepalive?: number
 }

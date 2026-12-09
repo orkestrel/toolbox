@@ -13,3 +13,9 @@ export const TERMINAL_ROUTES_PATH = '/terminals/:name'
  * keeping intermediary proxies from timing out an otherwise-idle stream.
  */
 export const TERMINAL_KEEPALIVE_MS = 15_000
+
+/**
+ * Holds the limit text a `keepalive` refusal gives, `a positive finite number of milliseconds`,
+ * the bound {@link import('./validators.js').isTerminalKeepalive} holds a keepalive to.
+ */
+export const TERMINAL_KEEPALIVE_LIMIT = 'a positive finite number of milliseconds'

@@ -30,12 +30,7 @@ import type {
 	WorkspaceOperation,
 	WorkspaceToolOptions,
 } from './types.js'
-import type {
-	DatabaseDefinition,
-	DatabaseInterface,
-	DriverInterface,
-	TableInterface,
-} from '@orkestrel/database'
+import type { DatabaseDefinition, DriverInterface, TableInterface } from '@orkestrel/database'
 import { agentResultToJSON, filterAllowList } from '@orkestrel/agent'
 import { createWorkspaceManager, isTextContent, rangeOf } from '@orkestrel/workspace'
 import { createTool, ToolError } from '@orkestrel/tool'
@@ -53,6 +48,7 @@ import {
 	isRecord,
 	isString,
 	parseJSONValue,
+	pickDefined,
 	preview,
 	rawShape,
 	renderList,
@@ -1212,15 +1208,14 @@ export function createDatabaseTool(options: DatabaseToolOptions = {}): ToolInter
 		})
 	}
 	const contract = createContract(databaseToolShape)
-	const handles = new Map<string, DatabaseInterface>(Object.entries(options.databases ?? {}))
 	const drivers = options.drivers ?? { memory: createInMemoryDriver }
 	const generator = options.generator
 	const cap = resolveBound(options.limit, DATABASE_TOOL_LIMIT, 'database limit')
 	const store = options.store
-	const resolver =
-		store === undefined
-			? new DatabaseResolver(handles, drivers, generator)
-			: new DatabaseResolver(handles, drivers, generator, store)
+	const resolver = new DatabaseResolver({
+		drivers,
+		...pickDefined({ databases: options.databases, generator, store }),
+	})
 
 	return createTool({
 		name: options.name ?? DATABASE_TOOL_NAME,
