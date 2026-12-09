@@ -1,6 +1,6 @@
 {
 	"name": "@orkestrel/toolbox",
-	"version": "0.0.42",
+	"version": "0.0.43",
 	"description": "Concrete LLM-callable tools for the @orkestrel line — workflow authoring, workspace editing, sub-agent delegation, and more, over the @orkestrel/tool runtime, with pluggable stores. Part of the @orkestrel line.",
 	"keywords": [
 		"agent",
@@ -84,11 +84,11 @@
 		"test:tree": "vitest run --config vite.config.ts --no-cache --project tree"
 	},
 	"dependencies": {
-		"@orkestrel/agent": "^0.0.56",
+		"@orkestrel/agent": "^0.0.57",
 		"@orkestrel/contract": "^0.0.29",
-		"@orkestrel/database": "^0.0.33",
+		"@orkestrel/database": "^0.0.34",
 		"@orkestrel/form": "^0.0.24",
-		"@orkestrel/relation": "^0.0.32",
+		"@orkestrel/relation": "^0.0.33",
 		"@orkestrel/server": "^0.0.34",
 		"@orkestrel/terminal": "^0.0.34",
 		"@orkestrel/tool": "^0.0.29",
