@@ -4067,9 +4067,49 @@ describe('createDatabaseTool — error paths', () => {
 		for (const limit of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
 			const error = captureError(() => createDatabaseTool({ limit }))
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
-			expect(error instanceof Error ? error.message : '').toContain('database limit')
+			expect(error instanceof Error ? error.message : '').toContain(
+				'database tool refused option "limit"',
+			)
+			expect(isToolboxError(error) ? error.context : undefined).toStrictEqual({
+				reason: 'invalid',
+				key: 'limit',
+			})
 		}
 		expect(createDatabaseTool({ limit: 1 }).name).toBe(DATABASE_TOOL_NAME)
+	})
+
+	it('refuses an undeclared option key, a malformed option, and a bag that is not a record', () => {
+		const refusals: ReadonlyArray<readonly [unknown, string, Readonly<Record<string, string>>]> = [
+			[{ bogus: true }, 'refused option "bogus"', { reason: 'unknown', key: 'bogus' }],
+			[{ readonly: 'yes' }, 'refused option "readonly"', { reason: 'invalid', key: 'readonly' }],
+			[{ name: 5 }, 'refused option "name"', { reason: 'invalid', key: 'name' }],
+			[
+				{ description: 5 },
+				'refused option "description"',
+				{ reason: 'invalid', key: 'description' },
+			],
+			[
+				{ drivers: { memory: 5 } },
+				'refused option "drivers"',
+				{ reason: 'invalid', key: 'drivers' },
+			],
+			[{ generator: 'key' }, 'refused option "generator"', { reason: 'invalid', key: 'generator' }],
+			[{ store: 5 }, 'refused option "store"', { reason: 'invalid', key: 'store' }],
+			[{ databases: 5 }, 'refused option "databases"', { reason: 'invalid', key: 'databases' }],
+			[5, 'refused options (record)', { reason: 'record' }],
+		]
+		for (const [options, text, context] of refusals) {
+			const error = captureError(() => Reflect.apply(createDatabaseTool, undefined, [options]))
+			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
+			expect(error instanceof Error ? error.message : '').toContain(text)
+			expect(isToolboxError(error) ? error.context : undefined).toStrictEqual(context)
+		}
+	})
+
+	it('keeps the default name when none is configured and takes a configured one', () => {
+		const tool = createDatabaseTool({})
+		expect(tool.name).toBe(DATABASE_TOOL_NAME)
+		expect(createDatabaseTool({ name: 'ledger' }).name).toBe('ledger')
 	})
 
 	it('re-surfaces a row failing validation on add as a typed DATABASE error with context.code VALIDATION', async () => {
@@ -4353,7 +4393,10 @@ describe('createDatabaseTool — timeout option threads without breaking a norma
 				createDatabaseTool({ timeout })
 			})
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
-			expect(isToolboxError(error) ? error.context?.timeout : undefined).toBe(timeout)
+			expect(isToolboxError(error) ? error.context : undefined).toStrictEqual({
+				reason: 'invalid',
+				key: 'timeout',
+			})
 		}
 	})
 

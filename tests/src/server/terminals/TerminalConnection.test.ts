@@ -116,7 +116,7 @@ describe('TerminalConnection — construction refuses what would arm a hot loop 
 			const error = await captureToolboxFailure(() => constructTerminalConnection({ keepalive }))
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
 			expect(error instanceof Error ? error.message : '').toContain('positive finite number')
-			expect(isToolboxError(error) ? error.context : undefined).toEqual({
+			expect(isToolboxError(error) ? error.context : undefined).toStrictEqual({
 				reason: 'invalid',
 				key: 'keepalive',
 			})
@@ -129,7 +129,10 @@ describe('TerminalConnection — construction refuses what would arm a hot loop 
 			const error = await captureToolboxFailure(() => constructTerminalConnection({ token }))
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
 			expect(error instanceof Error ? error.message : '').toContain('token')
-			expect(isToolboxError(error) ? error.context?.key : undefined).toBe('token')
+			expect(isToolboxError(error) ? error.context : undefined).toStrictEqual({
+				reason: token === undefined ? 'missing' : 'invalid',
+				key: 'token',
+			})
 		}
 	})
 
@@ -138,10 +141,10 @@ describe('TerminalConnection — construction refuses what would arm a hot loop 
 			const error = await captureToolboxFailure(() => constructTerminalConnection({ name }))
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
 			expect(error instanceof Error ? error.message : '').toContain('refused option "name"')
-			expect(isToolboxError(error) ? error.context?.key : undefined).toBe('name')
-			expect(isToolboxError(error) ? error.context?.reason : undefined).toBe(
-				name === undefined ? 'missing' : 'invalid',
-			)
+			expect(isToolboxError(error) ? error.context : undefined).toStrictEqual({
+				reason: name === undefined ? 'missing' : 'invalid',
+				key: 'name',
+			})
 		}
 	})
 
@@ -152,7 +155,7 @@ describe('TerminalConnection — construction refuses what would arm a hot loop 
 				Reflect.construct(TerminalConnection, [manager, options]),
 			)
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
-			expect(isToolboxError(error) ? error.context : undefined).toEqual({ reason: 'record' })
+			expect(isToolboxError(error) ? error.context : undefined).toStrictEqual({ reason: 'record' })
 			expect(error instanceof Error ? error.message : '').toContain(
 				'terminal connection refused options (record): expected a plain record',
 			)
@@ -172,6 +175,10 @@ describe('TerminalConnection — construction refuses what would arm a hot loop 
 			)
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
 			expect(error instanceof Error ? error.message : '').toContain(key)
+			expect(isToolboxError(error) ? error.context : undefined).toStrictEqual({
+				reason: 'missing',
+				key,
+			})
 		}
 	})
 })

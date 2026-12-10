@@ -30,8 +30,14 @@ import type {
 	WorkspaceOperation,
 	WorkspaceToolOptions,
 } from './types.js'
-import type { DatabaseDefinition, DriverInterface, TableInterface } from '@orkestrel/database'
-import { agentResultToJSON, filterAllowList } from '@orkestrel/agent'
+import type {
+	DatabaseDefinition,
+	DatabaseInterface,
+	DriverInterface,
+	KeyFunction,
+	TableInterface,
+} from '@orkestrel/database'
+import { agentResultToJSON, filterAllowList, isPositiveSafeInteger } from '@orkestrel/agent'
 import { createWorkspaceManager, isTextContent, rangeOf } from '@orkestrel/workspace'
 import { createTool, ToolError } from '@orkestrel/tool'
 import {
@@ -39,19 +45,25 @@ import {
 	attempt,
 	cloneJSONRecord,
 	createContract,
+	defaultOption,
 	describeFaults,
 	isArray,
+	isBoolean,
 	isError,
 	isFunction,
 	isNonNegativeInteger,
 	isNumber,
+	isObject,
 	isRecord,
+	isSafeInteger,
 	isString,
+	optionalOption,
 	parseJSONValue,
 	pickDefined,
 	preview,
 	rawShape,
 	renderList,
+	resolveOptions,
 	samplesToSchema,
 	schemaToObject,
 	schemaToParameters,
@@ -103,6 +115,7 @@ import {
 } from './constants.js'
 import { ToolboxError, isToolboxError } from './errors.js'
 import {
+	buildOptionRefusal,
 	clampQuery,
 	resolveWorkflowTarget,
 	deriveWorkflowDepth,
@@ -429,16 +442,18 @@ export function createWorkflowDraftContract(): ContractInterface<WorkflowDraft> 
  * The universal tool-handler contract: returns the plain run summary
  * (`{ status, count, durable?, fault? }`) on success. Malformed authored args throw a `ToolError`
  * with code `ARGUMENTS` (`@orkestrel/tool`) whose text lists what to correct, carrying
- * `context.faults`; a wrapped definition the strict contract refuses throws `TOOL`, and an over-deep
- * or cyclic nested run throws `DEPTH`. Genuine runner `WorkflowError`s are preserved, including
- * `SCHEDULE` for a target with no task. The `ToolManagerInterface` isolates every throw into the canonical tool result's
- * top-level `error`, so nothing escapes the run. `options.lineage` is the propagation carrier
- * across a workflow → agent → workflow chain. Opaque `functions` remain host leaves; raw `agents`
- * are contextually adapted through {@link createWorkflowFunctions}; native checkpoint persistence
- * makes the final snapshot retrievable without a second Toolbox write.
+ * `context.faults`; a wrapped definition the strict contract refuses throws `TOOL`, and an
+ * over-deep or cyclic nested run throws `DEPTH`. Genuine runner `WorkflowError`s are preserved,
+ * including `SCHEDULE` for a target with no task. The `ToolManagerInterface` isolates every throw
+ * into the canonical tool result's top-level `error`, so nothing escapes the run.
+ * `options.lineage` is the propagation carrier across a workflow → agent → workflow chain. Opaque
+ * `functions` remain host leaves; raw `agents` are contextually adapted through
+ * {@link createWorkflowFunctions}; native checkpoint persistence makes the final snapshot
+ * retrievable without a second Toolbox write.
  *
  * @param definition - The workflow the tool runs when called with no authored args
- * @param runner - The `WorkflowRunnerInterface` (`@orkestrel/workflow`) that executes the (nested) workflow
+ * @param runner - The `WorkflowRunnerInterface` (`@orkestrel/workflow`) that executes the
+ *   (nested) workflow
  * @param options - Lineage-aware functions, agents, and optional native store
  * @returns A `ToolInterface` (named {@link import('./constants.js').WORKFLOW_TOOL_NAME}) whose
  *   `parameters` advertise the flat authoring schema
@@ -1142,10 +1157,13 @@ export function createDatabaseDefinitionStore(
  * The universal tool-handler contract: the Tool door holds the call args to
  * {@link import('./shapers.js').databaseToolShape}, refusing malformed args with a `ToolError`
  * carrying code `ARGUMENTS`. The handler dispatches to the matching operation and
- * returns a plain result on success. A row a `'get'` misses is an explicit `null`. A `limit` that is
- * not a positive safe integer throws `TOOL` at construction. A database is resolved lazily and cached for the tool's
- * lifetime — `'create'` mints one from `tables` ({@link import('./compilers.js').expandTables}) and
- * a registered `driver` key ({@link import('./types.js').DatabaseToolOptions.drivers}, default
+ * returns a plain result on success. A row a `'get'` misses is an explicit `null`. A `limit` that
+ * is not a positive safe integer, a `timeout` that is not a nonnegative safe integer, an unknown
+ * option key, or any other malformed option throws `TOOL` at construction through
+ * {@link import('./helpers.js').buildOptionRefusal}, with `{ reason, key }` in `context`. A
+ * database is resolved lazily and cached for the tool's lifetime — `'create'` mints one from
+ * `tables` ({@link import('./compilers.js').expandTables}) and a registered `driver` key
+ * ({@link import('./types.js').DatabaseToolOptions.drivers}, default
  * `{ memory: () => createInMemoryDriver() }`); any other operation addressing an uncached id falls
  * back to {@link import('./types.js').DatabaseToolOptions.store} (an unknown id throws a typed
  * `TOOL` {@link import('./errors.js').ToolboxError}). When a `store` is configured, `'create'`
@@ -1156,15 +1174,17 @@ export function createDatabaseDefinitionStore(
  * {@link import('./constants.js').DATABASE_TOOL_LIMIT}) through
  * {@link import('./helpers.js').clampQuery}, reporting `truncated` when storage held more rows
  * than the cap. Every operation's `query` is normalized through
- * {@link import('./helpers.js').normalizeQuery} (defaults an omitted condition `connector` to `'and'`).
+ * {@link import('./helpers.js').normalizeQuery} (defaults an omitted condition `connector` to
+ * `'and'`).
  * When {@link import('./types.js').DatabaseToolOptions.readonly} is `true`, every mutating
  * operation throws a typed `TOOL` `ToolboxError` before doing anything. A configured
  * {@link import('./types.js').DatabaseToolOptions.timeout} is passed as a fresh
  * `AbortSignal.timeout(timeout)` only to table operations whose current database API accepts
  * operation options (`records`, `count`, `aggregate`, `add`, `set`, `update`, and `remove`). It is
- * not an outer deadline for resolution, construction, schema inspection, `get`, or `close`. A typed `@orkestrel/database`
- * failure (`DatabaseError`) re-surfaces as a typed `DATABASE` `ToolboxError` carrying the
- * original {@link import('@orkestrel/database').DatabaseErrorCode} in `context.code`
+ * not an outer deadline for resolution, construction, schema inspection, `get`, or `close`. A typed
+ * `@orkestrel/database` failure (`DatabaseError`) re-surfaces as a typed `DATABASE`
+ * `ToolboxError` carrying the original
+ * {@link import('@orkestrel/database').DatabaseErrorCode} in `context.code`
  * ({@link import('./helpers.js').inferDatabaseCode}); an `ToolboxError` thrown by this tool's own
  * guards passes through unwrapped.
  *
@@ -1199,32 +1219,63 @@ export function createDatabaseDefinitionStore(
  * ```
  */
 export function createDatabaseTool(options: DatabaseToolOptions = {}): ToolInterface {
-	if (
-		options.timeout !== undefined &&
-		(options.timeout < 0 || !isNumber(options.timeout) || !Number.isSafeInteger(options.timeout))
-	) {
-		throw new ToolboxError('TOOL', 'database timeout must be a nonnegative safe integer', {
-			timeout: options.timeout,
-		})
-	}
+	const resolved = resolveOptions(
+		options,
+		{
+			name: defaultOption(isString, DATABASE_TOOL_NAME, { limit: 'a tool name string' }),
+			description: defaultOption(isString, DATABASE_TOOL_DESCRIPTION, {
+				limit: 'a tool description string',
+			}),
+			// The resolver admits each database member, so this door checks only the record shape.
+			databases: optionalOption(
+				(value): value is Readonly<Record<string, DatabaseInterface>> => isRecord(value),
+				{ limit: 'a record of live databases keyed by id' },
+			),
+			store: optionalOption(
+				(value): value is DefinitionStoreInterface =>
+					isObject(value) && isFunction(Reflect.get(value, 'get')),
+				{ limit: 'a definition store' },
+			),
+			drivers: defaultOption(
+				(value): value is Readonly<Record<string, () => DriverInterface>> =>
+					isRecord(value) && Object.values(value).every(isFunction),
+				{ memory: createInMemoryDriver },
+				{ limit: 'a record of driver factories keyed by driver name' },
+			),
+			generator: optionalOption((value): value is KeyFunction => isFunction(value), {
+				limit: 'a key generator function',
+			}),
+			limit: defaultOption(isPositiveSafeInteger, DATABASE_TOOL_LIMIT, {
+				limit: 'a positive safe integer',
+			}),
+			timeout: optionalOption((value): value is number => isSafeInteger(value) && value >= 0, {
+				limit: 'a nonnegative safe integer of milliseconds',
+			}),
+			readonly: optionalOption(isBoolean, { limit: 'a boolean' }),
+		},
+		{
+			door: 'createDatabaseTool',
+			refuse: (fault) => buildOptionRefusal('database tool', fault),
+		},
+	)
 	const contract = createContract(databaseToolShape)
-	const drivers = options.drivers ?? { memory: createInMemoryDriver }
-	const generator = options.generator
-	const cap = resolveBound(options.limit, DATABASE_TOOL_LIMIT, 'database limit')
-	const store = options.store
+	const drivers = resolved.drivers
+	const cap = resolved.limit
+	const generator = resolved.generator
+	const store = resolved.store
 	const resolver = new DatabaseResolver({
 		drivers,
-		...pickDefined({ databases: options.databases, generator, store }),
+		...pickDefined({ databases: resolved.databases, generator, store }),
 	})
 
 	return createTool({
-		name: options.name ?? DATABASE_TOOL_NAME,
-		description: options.description ?? DATABASE_TOOL_DESCRIPTION,
+		name: resolved.name,
+		description: resolved.description,
 		summary: DATABASE_TOOL_SUMMARY,
 		contract: databaseToolShape,
 		async execute(args) {
 			const call = requireToolCall(contract, args)
-			if (options.readonly === true && DATABASE_TOOL_MUTATIONS.includes(call.operation)) {
+			if (resolved.readonly === true && DATABASE_TOOL_MUTATIONS.includes(call.operation)) {
 				throw new ToolboxError(
 					'TOOL',
 					`operation '${call.operation}' is disabled in readonly mode; call tables, get, records, count, or aggregate`,
@@ -1232,7 +1283,9 @@ export function createDatabaseTool(options: DatabaseToolOptions = {}): ToolInter
 				)
 			}
 			const read: Readonly<{ signal?: AbortSignal }> | undefined =
-				options.timeout === undefined ? undefined : { signal: AbortSignal.timeout(options.timeout) }
+				resolved.timeout === undefined
+					? undefined
+					: { signal: AbortSignal.timeout(resolved.timeout) }
 			try {
 				switch (call.operation) {
 					case 'create': {
@@ -1536,34 +1589,36 @@ export function createRelationTool(options: RelationToolOptions): ToolInterface 
  * @remarks
  * The universal tool-handler contract: the Tool door holds the call args to
  * {@link import('./shapers.js').inferToolShape} (`samples` non-empty, `format` / `enum` optional
- * booleans, `candidates` an optional array), refusing malformed args with a `ToolError` carrying code
- * `ARGUMENTS`. The handler infers a schema through `@orkestrel/contract`'s
- * `samplesToSchema`, wraps a non-object root as `{ value: <schema> }` through `schemaToObject` (mirrors
- * the tool-parameters convention every other `create*Tool` factory advertises), and returns the
- * resulting parameters record.
+ * booleans, `candidates` an optional array), refusing malformed args with a `ToolError` carrying
+ * code `ARGUMENTS`. The handler infers a schema through `@orkestrel/contract`'s
+ * `samplesToSchema`, wraps a non-object root as `{ value: <schema> }` through `schemaToObject`
+ * (mirrors the tool-parameters convention every other `create*Tool` factory advertises), and
+ * returns the resulting parameters record.
  *
  * When `candidates` is absent, the return is the bare parameters record — unchanged from before
  * this array existed. When `candidates` is present (any array, including empty), the handler
- * compiles a separate per-call contract from the raw inferred schema (through `@orkestrel/contract`'s
- * `schemaToShape`, not the `schemaToObject`-wrapped parameters — a bare-value sample checks a
- * bare-value candidate) and returns `{ parameters, checks }`, one check per candidate at the same
- * index. Every entry has a uniform shape — `{ index, valid, coercible }`, with `faults` added only
- * when `valid` is `false`: `valid` is the strict guard verdict (`checker.is(candidate)`), the
- * opposite of {@link createEndpointTool}'s enforcement, which coerces (`7` becomes `'7'` for a
- * string slot) — here a conformance report answers "does this value conform as-is": `7` against a
- * string slot is `valid: false`, full stop. `coercible` answers a separate question — "would the
- * normalizing parse accept this value", that is would {@link createEndpointTool}'s default enforcement
- * admit it (`checker.parse(candidate) !== undefined`) — computed for every candidate regardless of
- * `valid`; by the house parse/guard round-trip, a `valid: true` entry is
- * always also `coercible: true`. `faults` is `checker.audit(candidate)`, which reports against `is`'s
- * strictness: a strictly-invalid but coercible candidate (`7` against a string slot) yields
- * `{ valid: false, coercible: true, faults: [{ reason: 'type', ... }] }`, so every invalid candidate
- * names why, an undeclared key included. `checker.is` / `.parse` / `.audit` are all total over
- * JSON-safe input — a JSON-safe hostile candidate (a `__proto__`-carrying object, deeply nested data) reaches each of them
- * and yields a bounded, non-throwing per-candidate verdict; a non-JSON-safe candidate (for example a
- * throwing-getter `Proxy`) never reaches the checker at all — the Tool door refuses the whole call
- * with the same `ToolError` a malformed `samples`/`format`/`enum` throws,
- * with no per-candidate verdict produced.
+ * compiles a separate per-call contract from the raw inferred schema (through
+ * `@orkestrel/contract`'s `schemaToShape`, not the `schemaToObject`-wrapped parameters — a
+ * bare-value sample checks a bare-value candidate) and returns `{ parameters, checks }`, one check
+ * per candidate at the same index. Every entry has a uniform shape — `{ index, valid, coercible }`,
+ * with `faults` added only when `valid` is `false`: `valid` is the strict guard verdict
+ * (`checker.is(candidate)`), the opposite of {@link createEndpointTool}'s enforcement, which
+ * coerces (`7` becomes `'7'` for a string slot) — here a conformance report answers "does this
+ * value conform as-is": `7` against a string slot is `valid: false`, full stop. `coercible`
+ * answers a separate question — "would the normalizing parse accept this value", that is would
+ * {@link createEndpointTool}'s default enforcement admit it
+ * (`checker.parse(candidate) !== undefined`) — computed for every candidate regardless of
+ * `valid`; by the house parse/guard round-trip, a `valid: true` entry is always also
+ * `coercible: true`. `faults` is
+ * `checker.audit(candidate)`, which reports against `is`'s strictness: a strictly-invalid but
+ * coercible candidate (`7` against a string slot) yields
+ * `{ valid: false, coercible: true, faults: [{ reason: 'type', ... }] }`, so every invalid
+ * candidate names why, an undeclared key included. `checker.is` / `.parse` / `.audit` are all
+ * total over JSON-safe input — a JSON-safe untrusted candidate (a `__proto__`-carrying object,
+ * deeply nested data) reaches each of them and yields a bounded, non-throwing per-candidate
+ * verdict; a non-JSON-safe candidate (for example a throwing-getter `Proxy`) never reaches the
+ * checker at all — the Tool door refuses the whole call with the same `ToolError` a malformed
+ * `samples`/`format`/`enum` throws, with no per-candidate verdict produced.
  *
  * @param options - Advertised `name` / `description` overrides (see
  *   {@link import('./types.js').InferToolOptions})

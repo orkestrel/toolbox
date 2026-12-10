@@ -233,6 +233,16 @@ and SSE are web standards.
 | `isAbortError`          | function  | `(error: unknown) => boolean`                                                                                                                             | Checks whether a caught value is an `AbortError` — the `PromptClient` distinguishes a deliberate `disconnect` / teardown (an aborted `fetch`) from a real fault, so it exits its connect loop quietly instead of emitting `error` / reconnecting.                                                                         |
 | `isInsecureRemote`      | function  | `(url: string) => boolean`                                                                                                                                | Checks whether `url` is an insecure remote endpoint — a plain `http://` URL whose host is not a loopback address. Pure string parsing (no `URL` global), so it stays total on malformed input; the `PromptClient` warns once when a `token` would cross such an endpoint in cleartext.                                    |
 
+### The retry ledger
+
+The answer and refusal one remote prompt carries between attempts, so each retry seeds a fresh local
+form from what the human already typed ([`src/core`](../src/core)).
+
+| Name                     | Kind      | Signature                          | Summary                                                                                                                                                                                                                                                                      |
+| ------------------------ | --------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PromptAnswersInterface` | interface | `{ values, errors, replace() }`    | Declares the ledger a `PromptClientInterface` keeps for one remote prompt — the answer the human last submitted and the refusal the authoritative broker returned for it, carried between attempts so each retry seeds a fresh local form from what the human already typed. |
+| `PromptAnswers`          | class     | `new () => PromptAnswersInterface` | Holds the answer and refusal carried between attempts of one remote prompt.                                                                                                                                                                                                  |
+
 ### The terminal manager
 
 A named registry of brokers, so several parties can ask forms of each other by name with a `from` →
@@ -252,16 +262,16 @@ A named registry of brokers, so several parties can ask forms of each other by n
 The point-access persistence seam for a manager's endpoint config — config only, because a parked
 form is process-bound and is never resurrected ([`src/core`](../src/core)).
 
-| Name                          | Kind      | Signature                                                                    | Summary                                                                                                                                                                                                                                                                                                                                                                   |
-| ----------------------------- | --------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TerminalStoreInterface`      | interface | `{ get(), set(), delete() }`                                                 | Declares the point-access persistence seam for a `TerminalManagerInterface`'s endpoint configs. Every primitive is async; deleting an absent id is a no-op.                                                                                                                                                                                                               |
-| `TerminalSnapshot`            | interface | `{ id, timeout? }`                                                           | Represents one endpoint's persisted config snapshot — `id` is the endpoint name and `timeout` its configured default. Parked forms are process-bound and are never resurrected, so `open` always restores an empty broker.                                                                                                                                                |
-| `TerminalSnapshotRow`         | interface | `{ id, snapshot }`                                                           | Represents one opaque persisted row — the shape a table-backed store reads and writes. The store is a `TableInterface<TerminalSnapshotRow>`, and `snapshot` is narrowed with `isTerminalSnapshot` on read.                                                                                                                                                                |
-| `isTerminalSnapshot`          | const     | `Guard<TerminalSnapshot>`                                                    | Narrows an unknown value to a `TerminalSnapshot` — a non-empty `id` and an optional finite `timeout`, the read boundary a store applies to an untrusted persisted row.                                                                                                                                                                                                    |
-| `MemoryTerminalStore`         | class     | `new () => TerminalStoreInterface`                                           | Implements the in-memory `TerminalStoreInterface` — a process-lifetime `Map` of `TerminalSnapshot` records keyed by endpoint id, the default store `createMemoryTerminalStore` builds and the exact twin of `DatabaseTerminalStore`. It carries no idle expiry and no eviction.                                                                                           |
-| `DatabaseTerminalStore`       | class     | `new (table: TableInterface<TerminalSnapshotRow>) => TerminalStoreInterface` | Implements a `TerminalStoreInterface` backed by one table of the `databases` layer — an endpoint's durable config state is a row, so persistence reduces to keyed point-access (`get` / `set` / `delete`) over a `TableInterface`, the driver-pluggable twin of the plain-`Map` `MemoryTerminalStore`. A stored `snapshot` is narrowed with `isTerminalSnapshot` on read. |
-| `createMemoryTerminalStore`   | function  | `() => TerminalStoreInterface`                                               | Creates the in-memory `TerminalStoreInterface` — a process-lifetime `Map` of endpoint config snapshots, the default store backing a `TerminalManagerInterface`'s `open` / `save`.                                                                                                                                                                                         |
-| `createDatabaseTerminalStore` | function  | `(driver?: DriverInterface) => TerminalStoreInterface`                       | Creates a `TerminalStoreInterface` backed by one table of the `databases` layer — the driver-pluggable twin of `createMemoryTerminalStore`, storing each endpoint's config snapshot as one opaque JSON column. The default driver is an in-memory `@orkestrel/database` driver.                                                                                           |
+| Name                          | Kind      | Signature                                                                    | Summary                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------------- | --------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TerminalStoreInterface`      | interface | `{ get(), set(), delete() }`                                                 | Declares the point-access persistence seam for a `TerminalManagerInterface`'s endpoint configs. Every primitive is async; deleting an absent id is a no-op.                                                                                                                                                                                                                 |
+| `TerminalSnapshot`            | interface | `{ id, timeout? }`                                                           | Represents one endpoint's persisted config snapshot — `id` is the endpoint name and `timeout` its configured default. Parked forms are process-bound and are never resurrected, so `open` always restores an empty broker.                                                                                                                                                  |
+| `TerminalSnapshotRow`         | interface | `{ id, snapshot }`                                                           | Represents one opaque persisted row — the shape a table-backed store reads and writes. The store is a `TableInterface<TerminalSnapshotRow>`, and `snapshot` is narrowed with `isTerminalSnapshot` on read.                                                                                                                                                                  |
+| `isTerminalSnapshot`          | const     | `Guard<TerminalSnapshot>`                                                    | Narrows an unknown value to a `TerminalSnapshot` — a non-empty `id` and an optional finite `timeout`, the read boundary a store applies to an untrusted persisted row.                                                                                                                                                                                                      |
+| `InMemoryTerminalStore`       | class     | `new () => TerminalStoreInterface`                                           | Implements the in-memory `TerminalStoreInterface` — a process-lifetime `Map` of `TerminalSnapshot` records keyed by endpoint id, the default store `createInMemoryTerminalStore` builds and the exact twin of `DatabaseTerminalStore`. It carries no idle expiry and no eviction.                                                                                           |
+| `DatabaseTerminalStore`       | class     | `new (table: TableInterface<TerminalSnapshotRow>) => TerminalStoreInterface` | Implements a `TerminalStoreInterface` backed by one table of the `databases` layer — an endpoint's durable config state is a row, so persistence reduces to keyed point-access (`get` / `set` / `delete`) over a `TableInterface`, the driver-pluggable twin of the plain-`Map` `InMemoryTerminalStore`. A stored `snapshot` is narrowed with `isTerminalSnapshot` on read. |
+| `createInMemoryTerminalStore` | function  | `() => TerminalStoreInterface`                                               | Creates the in-memory `TerminalStoreInterface` — a process-lifetime `Map` of endpoint config snapshots, the default store backing a `TerminalManagerInterface`'s `open` / `save`.                                                                                                                                                                                           |
+| `createDatabaseTerminalStore` | function  | `(driver?: DriverInterface) => TerminalStoreInterface`                       | Creates a `TerminalStoreInterface` backed by one table of the `databases` layer — the driver-pluggable twin of `createInMemoryTerminalStore`, storing each endpoint's config snapshot as one opaque JSON column. The default driver is an in-memory `@orkestrel/database` driver.                                                                                           |
 
 ### The terminal error
 
@@ -321,6 +331,20 @@ raw-mode stdin, drives the core reducers, renders each view in place, and falls 
 | `createTerminal`       | function  | `(options?: TerminalOptions) => TerminalInterface`            | Creates the interactive terminal form driver — the local-keyboard arm of the terminal trio, beside the core headless `createPrompt` broker and the SSE `createPromptClient` bridge. Where the broker parks a live form until somebody elsewhere answers it, a `Terminal` answers one here: it walks the form's fields in schema order, drives each control's pure reducer over raw-mode stdin, binds every answer through the form's own `fill`, and submits. It is the only impure part of the terminal stack.                                                                                |
 | `TerminalOptions`      | interface | `{ input?, output?, theme? }`                                 | Configures `createTerminal` — every member optional, so a bare `createTerminal()` walks a form over the real `process.stdin` / `process.stdout` with the default theme.                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `InputStreamInterface` | interface | `{ on(), off(), setRawMode?(), resume?(), pause?(), isTTY? }` | Represents the minimal input-stream shape the driver reads — exactly the slice of a Node `tty.ReadStream` / `process.stdin` it touches, and no more. A `TerminalOptions` `input` is narrowed to this through `isInputStream`, never an assertion, so a test drives a whole form with a hand-built fake stream that emits scripted key chunks, never touches the real `process.stdin`, and asserts that raw mode is entered once and always cleaned up.                                                                                                                                         |
+
+### The read and the walk
+
+The two records the server `Terminal` keeps while it drives one form: the reducer state and painted
+line count of the field being read, and the group heading the walk displayed last
+([`src/server`](../src/server)).
+
+| Name                    | Kind      | Signature                                                                                     | Summary                                                                                                                                                                                                                                              |
+| ----------------------- | --------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TerminalReadOptions`   | interface | `{ lines? }`                                                                                  | Configures a `TerminalReadInterface` — the one setting a read takes beside its primary input, the reducer state.                                                                                                                                     |
+| `TerminalReadInterface` | interface | `{ state, lines, advance(), paint() }`                                                        | Declares the mutable record of one terminal read — the reducer state the driver last advanced to and the line count of the view last painted. A driver holds one per field read, advances `state` on each key, and records `lines` after each paint. |
+| `TerminalRead`          | class     | `new <TState>(state: TState, options?: TerminalReadOptions) => TerminalReadInterface<TState>` | Holds reducer state and the rendered line count for one terminal read.                                                                                                                                                                               |
+| `TerminalWalkInterface` | interface | `{ group, enter(), clear() }`                                                                 | Declares the record of which group heading a form walk has displayed last, so a walk writes a heading once when the group changes and again only after the group changes back.                                                                       |
+| `TerminalWalk`          | class     | `new () => TerminalWalkInterface`                                                             | Tracks the group whose heading one form walk has displayed.                                                                                                                                                                                          |
 
 ### The server helpers
 
@@ -429,15 +453,61 @@ The multi-endpoint registry.
 | `remove`    | `boolean` / `void`                        | Removes a batch (`remove(names)`, the array overload declared first, true only when every name was mounted), one endpoint, or every endpoint. |
 | `destroy`   | `void`                                    | Tears down every broker, then the manager's own emitter.                                                                                      |
 
+#### `PromptAnswersInterface`
+
+The retry ledger. `PromptAnswers` implements it.
+
+| Method    | Returns | Summary                                                                                                                                   |
+| --------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `replace` | `void`  | Replaces the held answer and its refusal as one step. Never throws; the next read of `values` and `errors` returns exactly the arguments. |
+
 #### `TerminalStoreInterface`
 
-The persistence seam `MemoryTerminalStore` and `DatabaseTerminalStore` each implement exactly.
+The persistence seam `InMemoryTerminalStore` and `DatabaseTerminalStore` each implement exactly.
 
 | Method   | Returns                                  | Summary                                                                     |
 | -------- | ---------------------------------------- | --------------------------------------------------------------------------- |
 | `get`    | `Promise<TerminalSnapshot \| undefined>` | Resolves the snapshot stored for `id`, or `undefined` when none is.         |
 | `set`    | `Promise<void>`                          | Inserts or replaces under the snapshot's own `id`; there is no id argument. |
 | `delete` | `Promise<void>`                          | Drops a snapshot by id. An absent id is a no-op, never a throw.             |
+
+#### `InMemoryTerminalStore`
+
+The process-lifetime `Map` twin. It declares no interface of its own, so its table is its own.
+
+| Method   | Returns                                  | Summary                                                                   |
+| -------- | ---------------------------------------- | ------------------------------------------------------------------------- |
+| `get`    | `Promise<TerminalSnapshot \| undefined>` | Resolves the persisted snapshot for `id`.                                 |
+| `set`    | `Promise<void>`                          | Inserts or replaces under the snapshot's OWN `id` (no separate id param). |
+| `delete` | `Promise<void>`                          | Drops a snapshot by id; an absent id is a no-op (no throw).               |
+
+#### `DatabaseTerminalStore`
+
+The one-table twin. It declares no interface of its own, so its table is its own.
+
+| Method   | Returns                                  | Summary                                                                                                   |
+| -------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `get`    | `Promise<TerminalSnapshot \| undefined>` | Resolves the persisted snapshot for `id`, narrowing the opaque JSON column back to a `TerminalSnapshot`.  |
+| `set`    | `Promise<void>`                          | Inserts or replaces under the snapshot's OWN `id` (no separate id param) — the row is `{ id, snapshot }`. |
+| `delete` | `Promise<void>`                          | Drops a snapshot by id; an absent id is a no-op (no throw).                                               |
+
+#### `TerminalReadInterface`
+
+The read record. `TerminalRead` implements it.
+
+| Method    | Returns | Summary                                                                                        |
+| --------- | ------- | ---------------------------------------------------------------------------------------------- |
+| `advance` | `void`  | Replaces the held reducer state with `state`; the line count is unchanged.                     |
+| `paint`   | `void`  | Records `lines` as the line count of the view the driver painted last; the state is unchanged. |
+
+#### `TerminalWalkInterface`
+
+The group record. `TerminalWalk` implements it.
+
+| Method  | Returns | Summary                                                                |
+| ------- | ------- | ---------------------------------------------------------------------- |
+| `enter` | `void`  | Records `group` as the group whose heading the walk has now displayed. |
+| `clear` | `void`  | Clears the held group, so the walk stands outside every group.         |
 
 #### `InputStreamInterface`
 
@@ -972,11 +1042,11 @@ This example persists and restores endpoint configuration.
 ```ts
 import {
 	createDatabaseTerminalStore,
-	createMemoryTerminalStore,
+	createInMemoryTerminalStore,
 	createTerminalManager,
 } from '@orkestrel/terminal'
 
-const memory = createMemoryTerminalStore()
+const memory = createInMemoryTerminalStore()
 await memory.set({ id: 'agent', timeout: 30_000 }) // keyed by the snapshot's own id
 await memory.get('agent') // { id: 'agent', timeout: 30_000 }
 await memory.delete('agent') // an absent id is a no-op
@@ -1061,6 +1131,30 @@ renderUnavailableLine(styler, theme, filterDisabled(choices)) // 'Unavailable: R
 renderNumberedList(styler, theme, filterEnabled(choices)) // '  1) Admin' — the non-TTY fallback's list
 ```
 
+### Hold the retry ledger, the read, and the walk
+
+This example holds the three records the bridge and the driver keep while one form is asked.
+
+```ts
+import { PromptAnswers } from '@orkestrel/terminal'
+import { TerminalRead, TerminalWalk } from '@orkestrel/terminal/server'
+
+const answers = new PromptAnswers()
+answers.values // undefined — nothing submitted yet
+answers.replace({ name: 'root' }, [{ field: 'name', message: 'root is reserved' }])
+answers.values // { name: 'root' }
+answers.errors // [{ field: 'name', message: 'root is reserved' }]
+
+const read = new TerminalRead('initial', { lines: 3 }) // `lines` is 0 when omitted
+read.advance('next') // the state moves to 'next'; lines stays 3
+read.paint(5) // lines moves to 5; the state stays 'next'
+read.paint(-1) // throws ContractError — a line count is a non-negative safe integer
+
+const walk = new TerminalWalk()
+walk.enter('Account') // walk.group is 'Account'
+walk.clear() // walk.group is undefined
+```
+
 ## Tests
 
 - [`tests/guides.test.ts`](../tests/guides.test.ts) — the `## Surface` ↔ source bijection across
@@ -1087,12 +1181,14 @@ renderNumberedList(styler, theme, filterEnabled(choices)) // '  1) Admin' — th
   scripted `fetch`: parse, sanitize, render, POST `{ id, values }`, the retry with seeded values and
   exact invalidations, expiry and the `destroy` frame interrupting an active render, the in-flight
   dedupe, the token header, and permanent `destroy`.
+- [`tests/src/core/PromptAnswers.test.ts`](../tests/src/core/PromptAnswers.test.ts) — the retry
+  ledger: empty before the first `replace`, and the answer and refusal replaced together.
 - [`tests/src/core/TerminalManager.test.ts`](../tests/src/core/TerminalManager.test.ts) — idempotent
   `add`, the attributed ask, `TARGET` and transitive `DEADLOCK`, edge lifetime across rejection,
   acceptance, expiry and removal, durable `open` / `save`, every `remove` scope, and `destroy`.
 - [`tests/src/core/factories.test.ts`](../tests/src/core/factories.test.ts) — each core factory
   returns a working instance of its interface with its seams forwarded.
-- [`tests/src/core/stores/MemoryTerminalStore.test.ts`](../tests/src/core/stores/MemoryTerminalStore.test.ts)
+- [`tests/src/core/stores/InMemoryTerminalStore.test.ts`](../tests/src/core/stores/InMemoryTerminalStore.test.ts)
   — the shared store case matrix against the memory twin.
 - [`tests/src/core/stores/DatabaseTerminalStore.test.ts`](../tests/src/core/stores/DatabaseTerminalStore.test.ts)
   — the same matrix against the one-table twin, plus the read-boundary guard on an off-shape row.
@@ -1103,6 +1199,11 @@ renderNumberedList(styler, theme, filterEnabled(choices)) // '  1) Admin' — th
   readline fallback; plus the `#report` output-boundary regression — an untrusted field name carrying
   NUL/DEL bytes, proven sanitized in the rendered failure line against a raw-write negative control
   that does contain those bytes.
+- [`tests/src/server/TerminalRead.test.ts`](../tests/src/server/TerminalRead.test.ts) — the read
+  record: the `0` default, the `lines` option, `ContractError` for an invalid `lines`, an invalid or
+  unknown-key `options`, and an invalid `paint`, and `advance` accepting any state.
+- [`tests/src/server/TerminalWalk.test.ts`](../tests/src/server/TerminalWalk.test.ts) — the group
+  record: `enter` holding a named group and `clear` leaving none.
 - [`tests/src/server/helpers.test.ts`](../tests/src/server/helpers.test.ts) — the stream guards, the
   cursor math, the field projections, and the whole-form line shapes.
 - [`tests/src/server/factories.test.ts`](../tests/src/server/factories.test.ts) — `createTerminal`

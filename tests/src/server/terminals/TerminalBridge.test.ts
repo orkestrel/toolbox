@@ -32,7 +32,7 @@ describe('TerminalBridge — construction refuses what would leave the routes op
 			expect(text).toContain('terminal routes refused option "token"')
 			expect(text).toContain('token: () => true')
 			expect(text).toContain(HEADER_TOKEN)
-			expect(isToolboxError(error) ? error.context : undefined).toEqual({
+			expect(isToolboxError(error) ? error.context : undefined).toStrictEqual({
 				reason: 'missing',
 				key: 'token',
 			})
@@ -46,7 +46,7 @@ describe('TerminalBridge — construction refuses what would leave the routes op
 				Reflect.construct(TerminalBridge, [manager, options]),
 			)
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
-			expect(isToolboxError(error) ? error.context : undefined).toEqual({ reason: 'record' })
+			expect(isToolboxError(error) ? error.context : undefined).toStrictEqual({ reason: 'record' })
 			expect(error instanceof Error ? error.message : '').toContain(
 				'terminal routes refused options (record): expected a plain record',
 			)
@@ -60,6 +60,10 @@ describe('TerminalBridge — construction refuses what would leave the routes op
 				Reflect.apply(createTerminalRoutes, undefined, [manager, { token }]),
 			)
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
+			expect(isToolboxError(error) ? error.context : undefined).toStrictEqual({
+				reason: 'invalid',
+				key: 'token',
+			})
 		}
 	})
 
@@ -85,6 +89,10 @@ describe('TerminalBridge — construction refuses what would leave the routes op
 			)
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
 			expect(error instanceof Error ? error.message : '').toContain('positive safe integer')
+			expect(isToolboxError(error) ? error.context : undefined).toStrictEqual({
+				reason: 'invalid',
+				key: 'limit',
+			})
 		}
 		expect(createTerminalRoutes(manager, { token: () => true, limit: 1 })).toHaveLength(2)
 	})
@@ -97,7 +105,7 @@ describe('TerminalBridge — construction refuses what would leave the routes op
 			)
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
 			expect(error instanceof Error ? error.message : '').toContain('positive finite number')
-			expect(isToolboxError(error) ? error.context : undefined).toEqual({
+			expect(isToolboxError(error) ? error.context : undefined).toStrictEqual({
 				reason: 'invalid',
 				key: 'keepalive',
 			})
@@ -122,7 +130,7 @@ describe('TerminalBridge — construction refuses what would leave the routes op
 				Reflect.construct(TerminalBridge, [manager, { token: () => true, ...extra }]),
 			)
 			expect(isToolboxError(error) ? error.code : undefined).toBe('TOOL')
-			expect(isToolboxError(error) ? error.context : undefined).toEqual({ reason, key })
+			expect(isToolboxError(error) ? error.context : undefined).toStrictEqual({ reason, key })
 		}
 	})
 })
