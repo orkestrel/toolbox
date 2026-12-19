@@ -55,14 +55,15 @@ import type {
 } from '@orkestrel/tool'
 import type {
 	WorkflowDefinition,
+	WorkflowEntry,
 	WorkflowRegistry,
 	TaskControllerInterface,
 	WorkflowSnapshot,
-	WorkflowStoreInterface,
+	WorkflowStorage,
 } from '@orkestrel/workflow'
 import { createAgent, createAuthority, createScope, ProviderAbortError } from '@orkestrel/agent'
 import { createDatabase, createInMemoryDriver, InMemoryDriver } from '@orkestrel/database'
-import { createWorkflowRunner } from '@orkestrel/workflow'
+import { createInMemoryWorkflowStorage, createWorkflowRunner } from '@orkestrel/workflow'
 import type {
 	FileInterface,
 	WorkspaceInterface,
@@ -165,19 +166,20 @@ export async function createTestTaskController(
 	const captured = Promise.withResolvers<TaskControllerInterface>()
 	const parked = Promise.withResolvers<null>()
 	releases.push(() => parked.resolve(null))
-	const run = createWorkflowRunner().execute(
+	const run = createWorkflowRunner({
+		functions: {
+			park: (controller) => {
+				captured.resolve(controller)
+				return parked.promise
+			},
+		},
+	}).execute(
 		{
 			id: workflowId,
 			name: workflowId,
 			phases: [{ id: 'p', name: 'P', tasks: [{ id: taskId, name: taskId, behavior: 'park' }] }],
 		},
 		{
-			functions: {
-				park: (controller) => {
-					captured.resolve(controller)
-					return parked.promise
-				},
-			},
 			phases: { p: { tasks: { [taskId]: { metadata: options?.input ?? {} } } } },
 			...(options?.signal === undefined ? {} : { signal: options.signal }),
 		},
@@ -195,16 +197,37 @@ export function releaseTestTaskControllers(): void {
 }
 
 /** Records checkpoints and rejects a controlled prefix, acting as a protocol-faithful workflow store. */
-export class RecordingWorkflowStore implements WorkflowStoreInterface {
-	#snapshots: WorkflowSnapshot[] = []
+export class RecordingWorkflowStorage implements WorkflowStorage {
+	readonly #backing = createInMemoryWorkflowStorage()
+	readonly #entries: WorkflowEntry[] = []
+	readonly #snapshots: WorkflowSnapshot[] = []
 	readonly #failures: number
 	#attempts = 0
+	readonly journal: WorkflowStorage['journal']
+	readonly snapshots: WorkflowStorage['snapshots']
+	readonly jobs: WorkflowStorage['jobs']
 
 	constructor(failures = 0) {
 		this.#failures = failures
+		this.journal = {
+			save: this.#saveEntry.bind(this),
+			load: this.#backing.journal.load.bind(this.#backing.journal),
+			remove: this.#backing.journal.remove.bind(this.#backing.journal),
+			clear: this.#backing.journal.clear.bind(this.#backing.journal),
+		}
+		this.snapshots = {
+			get: this.#backing.snapshots.get.bind(this.#backing.snapshots),
+			set: this.#setSnapshot.bind(this),
+			delete: this.#backing.snapshots.delete.bind(this.#backing.snapshots),
+		}
+		this.jobs = this.#backing.jobs
 	}
 
-	get snapshots(): readonly WorkflowSnapshot[] {
+	get recordedEntries(): readonly WorkflowEntry[] {
+		return [...this.#entries]
+	}
+
+	get recordedSnapshots(): readonly WorkflowSnapshot[] {
 		return [...this.#snapshots]
 	}
 
@@ -212,18 +235,18 @@ export class RecordingWorkflowStore implements WorkflowStoreInterface {
 		return this.#attempts
 	}
 
-	async get(id: string): Promise<WorkflowSnapshot | undefined> {
-		return this.#snapshots.findLast((snapshot) => snapshot.id === id)
-	}
-
-	async set(snapshot: WorkflowSnapshot): Promise<void> {
+	async #saveEntry(entry: WorkflowEntry): Promise<void> {
 		this.#attempts += 1
 		if (this.#attempts <= this.#failures) throw new Error('checkpoint refused')
-		this.#snapshots.push(snapshot)
+		await this.#backing.journal.save(entry)
+		this.#entries.push(entry)
 	}
 
-	async delete(id: string): Promise<void> {
-		this.#snapshots = this.#snapshots.filter((snapshot) => snapshot.id !== id)
+	async #setSnapshot(snapshot: WorkflowSnapshot): Promise<void> {
+		this.#attempts += 1
+		if (this.#attempts <= this.#failures) throw new Error('checkpoint refused')
+		await this.#backing.snapshots.set(snapshot)
+		this.#snapshots.push(snapshot)
 	}
 }
 
@@ -255,6 +278,8 @@ export interface ScriptedCall {
 export interface ScriptedProviderOptions {
 	readonly delay?: number
 	readonly failure?: Error
+	readonly entered?: PromiseWithResolvers<void>
+	readonly gate?: Promise<void>
 }
 
 /**
@@ -288,6 +313,8 @@ export class ScriptedProvider implements ScriptedProviderInterface {
 	readonly #turns: readonly ProviderResult[]
 	readonly #delay: number
 	readonly #failure: Error | undefined
+	readonly #entered: PromiseWithResolvers<void> | undefined
+	readonly #gate: Promise<void> | undefined
 	readonly #calls: ScriptedCall[] = []
 	#index = 0
 	#started = 0
@@ -296,6 +323,8 @@ export class ScriptedProvider implements ScriptedProviderInterface {
 		this.#turns = turns
 		this.#delay = options?.delay ?? 0
 		this.#failure = options?.failure
+		this.#entered = options?.entered
+		this.#gate = options?.gate
 	}
 
 	get started(): number {
@@ -317,6 +346,8 @@ export class ScriptedProvider implements ScriptedProviderInterface {
 		})
 		this.#started += 1
 		if (signal.aborted) throw new ProviderAbortError({ content: '' })
+		this.#entered?.resolve()
+		if (this.#gate !== undefined) await this.#gate
 		if (this.#delay > 0) await waitForDelay(this.#delay)
 		if (this.#failure !== undefined) throw this.#failure
 		const turn = this.#turns[Math.min(this.#index, this.#turns.length - 1)] ?? { content: '' }
@@ -371,6 +402,41 @@ export class MalformedAgent implements AgentInterface {
 		const result: AgentResult<T> = { content: 'valid-to-types', partial: false }
 		Object.defineProperty(result, 'content', { enumerable: true, value: 7 })
 		return Promise.resolve(result)
+	}
+
+	stream<T = unknown>(options?: AgentRunOptions<T>): AgentStreamInterface<T> {
+		return this.#agent.stream(options)
+	}
+
+	abort(reason?: unknown): void {
+		this.#agent.abort(reason)
+	}
+}
+
+/** Implements a real agent wrapper whose `generate` throws synchronously before returning a promise. */
+export class SyncThrowAgent implements AgentInterface {
+	readonly #agent = createAgent(new ScriptedProvider([{ content: 'unused' }]))
+	readonly #failure: Error
+	readonly id = 'sync-throw'
+
+	constructor(failure: Error) {
+		this.#failure = failure
+	}
+
+	get emitter(): AgentInterface['emitter'] {
+		return this.#agent.emitter
+	}
+
+	get status(): AgentInterface['status'] {
+		return this.#agent.status
+	}
+
+	get context(): AgentInterface['context'] {
+		return this.#agent.context
+	}
+
+	generate<T = unknown>(_options?: AgentRunOptions<T>): Promise<AgentResult<T>> {
+		throw this.#failure
 	}
 
 	stream<T = unknown>(options?: AgentRunOptions<T>): AgentStreamInterface<T> {
@@ -605,6 +671,121 @@ export class JunctionFaultDriver extends InMemoryDriver {
 		return isArray(target)
 			? super.delete(table, target, options)
 			: super.delete(table, target, options)
+	}
+}
+
+/** Extends the real memory driver with deterministic close gating, close counts, and optional failure. */
+export class ClosingGateDriver extends InMemoryDriver {
+	readonly #gate: Promise<void> | undefined
+	readonly #failure: Error | undefined
+	readonly #entered: PromiseWithResolvers<void> | undefined
+	#closeCalls = 0
+
+	constructor(options?: {
+		readonly gate?: Promise<void>
+		readonly failure?: Error
+		readonly entered?: PromiseWithResolvers<void>
+	}) {
+		super()
+		this.#gate = options?.gate
+		this.#failure = options?.failure
+		this.#entered = options?.entered
+	}
+
+	get closeCalls(): number {
+		return this.#closeCalls
+	}
+
+	override async close(): Promise<void> {
+		this.#closeCalls += 1
+		this.#entered?.resolve()
+		if (this.#gate !== undefined) await this.#gate
+		if (this.#failure !== undefined) throw this.#failure
+		await super.close()
+	}
+}
+
+/** Implements a real in-memory definition store with deterministic per-call hooks for concurrency tests. */
+export class GatedDefinitionStore implements DefinitionStoreInterface {
+	readonly #backing = createInMemoryDefinitionStore()
+	readonly #onGet:
+		| ((
+				id: string,
+				attempt: number,
+				backing: DefinitionStoreInterface,
+		  ) => Promise<DatabaseDefinition | undefined>)
+		| undefined
+	readonly #onSet:
+		| ((
+				definition: DatabaseDefinition,
+				attempt: number,
+				backing: DefinitionStoreInterface,
+		  ) => Promise<void>)
+		| undefined
+	readonly #onDelete:
+		| ((id: string, attempt: number, backing: DefinitionStoreInterface) => Promise<void>)
+		| undefined
+	#gets = 0
+	#sets = 0
+	#deletes = 0
+
+	constructor(options?: {
+		readonly seed?: readonly DatabaseDefinition[]
+		readonly onGet?: (
+			id: string,
+			attempt: number,
+			backing: DefinitionStoreInterface,
+		) => Promise<DatabaseDefinition | undefined>
+		readonly onSet?: (
+			definition: DatabaseDefinition,
+			attempt: number,
+			backing: DefinitionStoreInterface,
+		) => Promise<void>
+		readonly onDelete?: (
+			id: string,
+			attempt: number,
+			backing: DefinitionStoreInterface,
+		) => Promise<void>
+	}) {
+		this.#onGet = options?.onGet
+		this.#onSet = options?.onSet
+		this.#onDelete = options?.onDelete
+		for (const definition of options?.seed ?? []) {
+			void this.#backing.set(definition)
+		}
+	}
+
+	get gets(): number {
+		return this.#gets
+	}
+
+	get sets(): number {
+		return this.#sets
+	}
+
+	get deletes(): number {
+		return this.#deletes
+	}
+
+	get(id: string): Promise<DatabaseDefinition | undefined> {
+		this.#gets += 1
+		return this.#onGet === undefined
+			? this.#backing.get(id)
+			: this.#onGet(id, this.#gets, this.#backing)
+	}
+
+	set(definition: DatabaseDefinition): Promise<void> {
+		this.#sets += 1
+		return this.#onSet === undefined
+			? this.#backing.set(definition)
+			: this.#onSet(definition, this.#sets, this.#backing)
+	}
+
+	delete(id: string): Promise<void> {
+		this.#deletes += 1
+		return this.#onDelete === undefined
+			? this.#backing.delete(id)
+			: this.#onDelete(id, this.#deletes, this.#backing)
 	}
 }
 

@@ -12,7 +12,6 @@ import {
 	unionShape,
 } from '@orkestrel/contract'
 import { indexesShape, primaryShape, tableSpecShape } from '@orkestrel/database'
-import { MAX_TIMER_MS } from '@orkestrel/workflow'
 
 // === Prompt / answer shapes (createPromptTool / createAnswerTool call args)
 
@@ -119,7 +118,8 @@ export const taskDraftShape = objectShape({
 	timeout: optionalShape(
 		integerShape({
 			min: 1,
-			max: MAX_TIMER_MS,
+			// Matches `@orkestrel/timeout` `MAX_TIMEOUT_MS` / `@orkestrel/workflow` task timeout limit.
+			max: 2_147_483_647,
 			description: 'Per-attempt deadline in milliseconds. Omit the key for no deadline.',
 		}),
 	),
@@ -161,7 +161,7 @@ export const phaseDraftShape = objectShape({
  * provided `id` / `name` still has `minLength: 1` (so
  * an explicitly-empty `id: ''` is rejected, not auto-filled). After
  * {@link import('./helpers.js').completeDraft} fills the missing ids/names, the result is
- * validated against the strict `createWorkflowContract` (`@orkestrel/workflow`) gate before
+ * validated against the strict `workflowDefinitionContract` (`@orkestrel/workflow`) gate before
  * running.
  */
 export const workflowDraftShape = objectShape({
@@ -205,7 +205,7 @@ export const stepShape = objectShape({
  * A deliberately-reduced surface: a flat ordered list of steps, each a `{ name }`. The tool
  * expands it ({@link import('./helpers.js').expandSteps}) into a full
  * {@link import('./types.js').WorkflowDefinition} — one one-task phase per step, in order —
- * then validates against the strict `createWorkflowContract` (`@orkestrel/workflow`) gate. The
+ * then validates against the strict `workflowDefinitionContract` (`@orkestrel/workflow`) gate. The
  * full nested form is still accepted by the tool (it branches on the args' shape) and is
  * documented as the advanced escape-hatch in the tool's description — but this is what
  * `parameters` advertises.

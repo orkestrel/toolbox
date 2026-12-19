@@ -1,3 +1,4 @@
+import * as tla from 'tla'
 import {
 	appendMatrixConflict,
 	buildMatrixSubjects,
@@ -7,6 +8,7 @@ import {
 	filterMatrixRows,
 	renderMatrixFindings,
 	renderMatrixOwed,
+	renderTLAFindings,
 	replaceMatrixOutcome,
 	replaceMatrixRow,
 	replaceMatrixWhy,
@@ -18,7 +20,14 @@ import {
 	scanMatrixTransitions,
 	scanMatrixUnlisted,
 } from '@orkestrel/test'
-import { listMatrices, readMatrices } from '@orkestrel/test/server'
+import {
+	listMatrices,
+	listTLASpecs,
+	readMatrices,
+	readTLASpec,
+	scanTLA,
+	scanTLACitations,
+} from '@orkestrel/test/server'
 import { describe, expect, it } from 'vitest'
 import {
 	collectDatabaseDispatchCases,
@@ -40,6 +49,9 @@ import {
 	TERMINAL_CONNECTION_EVENTS,
 	TERMINAL_CONNECTION_SPOKEN_RULES,
 	TERMINAL_CONNECTION_STATES,
+	TLA_CASES,
+	TLA_DIRECTORY,
+	WORKSPACE_ROOT,
 } from './setupServer.js'
 
 const TERMINAL_MATRIX = readToolboxMatrix('terminal-connection')
@@ -312,4 +324,26 @@ describe('workflow lineage matrix proofs', () => {
 		expect(scanMatrixCases(wrongError, cases, 'today').length).toBeGreaterThan(0)
 		expect(scanMatrixSpoken(badWhy, WORKFLOW_LINEAGE_SPOKEN_RULES).length).toBeGreaterThan(0)
 	})
+})
+
+describe('TLA-ts concurrency models', () => {
+	it('covers every fixture file under tests/fixtures/tla', () => {
+		expect(listTLASpecs(TLA_DIRECTORY)).toStrictEqual(
+			TLA_CASES.map((entry) => entry.name).toSorted((left, right) =>
+				left.localeCompare(right, 'en'),
+			),
+		)
+	})
+
+	it.for(TLA_CASES)(
+		'model-checks $name and fails every planted control',
+		{ timeout: 60_000 },
+		async (entry) => {
+			const source = readTLASpec(TLA_DIRECTORY, entry.name)
+			expect(renderTLAFindings(scanTLACitations(WORKSPACE_ROOT, entry, source))).toBe('')
+			const result = await scanTLA(tla, entry, source)
+			expect(renderTLAFindings(result.findings)).toBe('')
+			expect(result.distinct).toBeGreaterThan(0)
+		},
+	)
 })

@@ -64,7 +64,7 @@ import {
 	buildTaskContext,
 	buildWorkflowContext,
 	createWorkflow,
-	createWorkflowContract,
+	workflowDefinitionContract,
 } from '@orkestrel/workflow'
 import { DatabaseError } from '@orkestrel/database'
 import { RelationError } from '@orkestrel/relation'
@@ -184,7 +184,7 @@ describe('completeDraft — synthesize omitted ids/names into a strict definitio
 			phases: [{ tasks: [{ behavior: 'a' }, { behavior: 'b' }] }, { tasks: [{ behavior: 'c' }] }],
 		}
 		const definition = completeDraft(draft)
-		expect(createWorkflowContract().is(definition)).toBe(true)
+		expect(workflowDefinitionContract.is(definition)).toBe(true)
 		expect(definition.id).toBe('wf')
 		expect(definition.name).toBe('wf')
 		expect(definition.phases.map((phase) => phase.id)).toEqual(['phase-0', 'phase-1'])
@@ -250,7 +250,7 @@ describe('completeDraft — synthesize omitted ids/names into a strict definitio
 
 	it('completes an empty-phases draft to a valid definition with no phases', () => {
 		const definition = completeDraft({ phases: [] })
-		expect(createWorkflowContract().is(definition)).toBe(true)
+		expect(workflowDefinitionContract.is(definition)).toBe(true)
 		expect(definition.phases).toEqual([])
 	})
 
@@ -284,7 +284,7 @@ describe('expandSteps — flatten a steps blob into a one-task-phase-per-step de
 			steps: [{ name: 'fetch' }, { name: 'scan' }, { name: 'audit' }],
 		}
 		const definition = expandSteps(flat)
-		expect(createWorkflowContract().is(definition)).toBe(true)
+		expect(workflowDefinitionContract.is(definition)).toBe(true)
 		expect(definition.id).toBe('pipeline')
 		expect(definition.name).toBe('pipeline')
 		expect(definition.phases).toHaveLength(3)
@@ -304,7 +304,7 @@ describe('expandSteps — flatten a steps blob into a one-task-phase-per-step de
 
 	it('expands an empty steps list to a valid, phase-less definition', () => {
 		const definition: WorkflowDefinition = expandSteps({ steps: [] })
-		expect(createWorkflowContract().is(definition)).toBe(true)
+		expect(workflowDefinitionContract.is(definition)).toBe(true)
 		expect(definition.phases).toEqual([])
 	})
 })

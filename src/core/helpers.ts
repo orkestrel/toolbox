@@ -148,7 +148,7 @@ export function summarizeWorkflow(result: WorkflowResult): WorkflowToolResult {
 // id/name is preserved verbatim; an explicitly-empty `id: ''` is rejected upstream by the draft
 // contract, never reached here), so a small model can author a complete tree without emitting an
 // `id` or a `name` anywhere in it. The factory re-validates the result against the strict
-// `createWorkflowContract().is` gate before running (soundness).
+// `workflowDefinitionContract.is` gate before running (soundness).
 
 /**
  * Completes a {@link WorkflowDraft} into a strict {@link WorkflowDefinition} — synthesizes a

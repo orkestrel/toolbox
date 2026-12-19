@@ -1,4 +1,5 @@
 import type { ToolboxAsk } from '../../setup.js'
+import type { DatabaseDefinition } from '@orkestrel/database'
 import type { WorkflowDraft } from '@src/core'
 import type { WorkflowDefinition, WorkflowFunction, WorkflowRegistry } from '@orkestrel/workflow'
 import type { FormValues } from '@orkestrel/form'
@@ -17,13 +18,13 @@ import { createInMemoryWorkspaceStore, createWorkspaceManager } from '@orkestrel
 import { createTool, createToolManager, isToolError } from '@orkestrel/tool'
 import { isNumber, isRecord, numberShape, objectShape, stringShape } from '@orkestrel/contract'
 import {
-	createInMemoryWorkflowStore,
+	createInMemoryWorkflowStorage,
 	createWorkflowRunner,
 	isWorkflowError,
-	createRestoredWorkflow,
-	MAX_TIMER_MS,
 	WorkflowError,
 } from '@orkestrel/workflow'
+
+const WORKFLOW_MAX_TIMEOUT_MS = 2_147_483_647
 import {
 	AGENT_TOOL_DEPTH,
 	AGENT_TOOL_SUMMARY,
@@ -86,9 +87,11 @@ import {
 	SECRET_SEED,
 	seedWorkspaceDesk,
 	buildRelationDatabase,
+	ClosingGateDriver,
 	JunctionFaultDriver,
 	createNestedWorkflow,
 	createOpenAuthority,
+	createTestDefinition,
 	readToolboxSummary,
 	buildFormSchema,
 	createAskCall,
@@ -119,10 +122,12 @@ import {
 	createTestTaskController,
 	createTestTimer,
 	createTestToolContext,
+	GatedDefinitionStore,
 	MalformedAgent,
-	RecordingWorkflowStore,
+	RecordingWorkflowStorage,
 	releaseTestTaskControllers,
 	ScriptedProvider,
+	SyncThrowAgent,
 } from '../../setup.js'
 
 describe('union Tool doors', () => {
@@ -300,9 +305,9 @@ describe('createToolFunction — wraps a registered tool as a WorkflowFunction',
 			name: 'WF',
 			phases: [{ id: 'a', name: 'A', tasks: [{ id: 't', name: 'T', behavior: 'scan' }] }],
 		}
-		const result = await createWorkflowRunner().execute(definition, {
+		const result = await createWorkflowRunner({
 			functions: { scan: createToolFunction(tools, 'scan') },
-		})
+		}).execute(definition)
 		expect(result.status).toBe('completed')
 		expect(result.workflow.phase('a')?.task('t')?.result?.result).toEqual({
 			success: true,
@@ -383,14 +388,14 @@ describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunct
 		expect(provider.started).toBe(0)
 	})
 
-	it('dispatches a bound nested workflow through propagated functions and store', async () => {
+	it('dispatches a bound nested workflow through propagated functions and storage', async () => {
 		const agent = createAgent(new ScriptedProvider([{ content: 'audited' }]))
-		const store = createInMemoryWorkflowStore()
+		const storage = createInMemoryWorkflowStorage()
 		expect(agent.context.tools.count).toBe(0)
 		const fn = createAgentFunction(agent, {
 			runner: createWorkflowRunner(),
 			functions: { nested: () => 'nested-result' },
-			store,
+			storage,
 		})
 		await fn(await createTestTaskController())
 		expect(agent.context.tools.count).toBe(1)
@@ -403,7 +408,7 @@ describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunct
 			count: 1,
 			durable: true,
 		})
-		expect((await store.get('child'))?.phases[0]?.tasks[0]?.result?.result).toEqual({
+		expect((await storage.snapshots.get('child'))?.phases[0]?.tasks[0]?.result?.result).toEqual({
 			success: true,
 			value: 'nested-result',
 		})
@@ -424,9 +429,9 @@ describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunct
 	})
 
 	it('refuses an empty-args bound tool call with DEPTH rather than SCHEDULE', async () => {
-		const store = new RecordingWorkflowStore()
+		const storage = new RecordingWorkflowStorage()
 		const agent = createAgent(new ScriptedProvider([{ content: 'bound' }]))
-		await createAgentFunction(agent, { runner: createWorkflowRunner(), store })(
+		await createAgentFunction(agent, { runner: createWorkflowRunner(), storage })(
 			await createTestTaskController({ workflow: 'containing' }),
 		)
 		const tool = agent.context.tools.tool(WORKFLOW_TOOL_NAME)
@@ -434,7 +439,7 @@ describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunct
 		const error = await readToolboxRejection(tool.execute({}, createTestToolContext()))
 		expect(isWorkflowError(error)).toBe(false)
 		expect(isToolboxError(error) ? error.code : undefined).toBe('DEPTH')
-		expect(store.attempts).toBe(0)
+		expect(storage.attempts).toBe(0)
 	})
 
 	it('dispatches a createAgentFunction entry for real inside a composed runner', async () => {
@@ -444,9 +449,9 @@ describe('createAgentFunction — wraps a live AgentInterface as a WorkflowFunct
 			name: 'WF',
 			phases: [{ id: 'a', name: 'A', tasks: [{ id: 't', name: 'T', behavior: 'auditor' }] }],
 		}
-		const result = await createWorkflowRunner().execute(definition, {
+		const result = await createWorkflowRunner({
 			functions: { auditor: createAgentFunction(agent) },
-		})
+		}).execute(definition)
 		expect(result.status).toBe('completed')
 		const value = result.workflow.phase('a')?.task('t')?.result?.result
 		const content =
@@ -509,6 +514,104 @@ describe('createAgentFunction — contextual metadata and lifecycle guards', () 
 		expect(agent.context.tools.tool(WORKFLOW_TOOL_NAME)).toBe(bound)
 		await first
 	})
+
+	it('skips binding or clearing the workflow tool when controller signal is pre-aborted', async () => {
+		const fresh = createAgent(new ScriptedProvider([{ content: 'ignored' }]))
+		const abortedFirst = new AbortController()
+		const firstController = await createTestTaskController({ signal: abortedFirst.signal })
+		abortedFirst.abort('stopped')
+		await waitForAbort(firstController.signal)
+		const bindFn = createAgentFunction(fresh, { runner: createWorkflowRunner() })
+		await bindFn(firstController)
+		expect(fresh.context.tools.tool(WORKFLOW_TOOL_NAME)).toBeUndefined()
+
+		const existing = createTool({
+			name: WORKFLOW_TOOL_NAME,
+			description: 'Caller workflow tool',
+			execute: () => 'caller',
+		})
+		const preserved = createAgent(new ScriptedProvider([{ content: 'ignored' }]))
+		preserved.context.tools.add(existing)
+		const abortedSecond = new AbortController()
+		const secondController = await createTestTaskController({ signal: abortedSecond.signal })
+		abortedSecond.abort('stopped')
+		await waitForAbort(secondController.signal)
+		const clearFn = createAgentFunction(preserved)
+		await clearFn(secondController)
+		expect(preserved.context.tools.tool(WORKFLOW_TOOL_NAME)).toBe(existing)
+	})
+
+	it('rolls back tool binding or removal when agent.generate throws synchronously', async () => {
+		const failure = new Error('sync generate failure')
+		const emptyAgent = new SyncThrowAgent(failure)
+		const bindFn = createAgentFunction(emptyAgent, { runner: createWorkflowRunner() })
+		const firstError = await readToolboxRejection(bindFn(await createTestTaskController()))
+		expect(firstError).toBe(failure)
+		expect(emptyAgent.context.tools.tool(WORKFLOW_TOOL_NAME)).toBeUndefined()
+
+		const prior = createTool({
+			name: WORKFLOW_TOOL_NAME,
+			description: 'Caller workflow tool',
+			execute: () => 'caller',
+		})
+		const filledAgent = new SyncThrowAgent(failure)
+		filledAgent.context.tools.add(prior)
+		const replaceFn = createAgentFunction(filledAgent, { runner: createWorkflowRunner() })
+		const secondError = await readToolboxRejection(replaceFn(await createTestTaskController()))
+		expect(secondError).toBe(failure)
+		expect(filledAgent.context.tools.tool(WORKFLOW_TOOL_NAME)).toBe(prior)
+
+		const sourceAgent = createAgent(new ScriptedProvider([{ content: 'bound' }]))
+		await createAgentFunction(sourceAgent, { runner: createWorkflowRunner() })(
+			await createTestTaskController({ workflow: 'source' }),
+		)
+		const branded = sourceAgent.context.tools.tool(WORKFLOW_TOOL_NAME)
+		if (branded === undefined) throw new Error('expected branded workflow tool')
+		const brandedThrowAgent = new SyncThrowAgent(failure)
+		brandedThrowAgent.context.tools.add(branded)
+		const thirdError = await readToolboxRejection(
+			createAgentFunction(brandedThrowAgent)(await createTestTaskController({ workflow: 'next' })),
+		)
+		expect(thirdError).toBe(failure)
+		expect(brandedThrowAgent.context.tools.tool(WORKFLOW_TOOL_NAME)).toBe(branded)
+	})
+
+	it('removes a stale bound workflow tool on no-runner invocation while preserving a caller tool and refusing running agents', async () => {
+		const agent = createAgent(new ScriptedProvider([{ content: 'ok' }]))
+		const withRunner = createAgentFunction(agent, { runner: createWorkflowRunner() })
+		await withRunner(await createTestTaskController({ workflow: 'first' }))
+		expect(agent.context.tools.tool(WORKFLOW_TOOL_NAME)).toBeDefined()
+
+		const withoutRunner = createAgentFunction(agent)
+		await withoutRunner(await createTestTaskController({ workflow: 'second' }))
+		expect(agent.context.tools.tool(WORKFLOW_TOOL_NAME)).toBeUndefined()
+
+		const callerTool = createTool({
+			name: WORKFLOW_TOOL_NAME,
+			description: 'Caller workflow tool',
+			execute: () => 'caller',
+		})
+		agent.context.tools.add(callerTool)
+		await withoutRunner(await createTestTaskController({ workflow: 'third' }))
+		expect(agent.context.tools.tool(WORKFLOW_TOOL_NAME)).toBe(callerTool)
+
+		const entered = Promise.withResolvers<void>()
+		const gate = Promise.withResolvers<void>()
+		const slow = createAgent(
+			new ScriptedProvider([{ content: 'slow' }], { entered, gate: gate.promise }),
+		)
+		const activeController = await createTestTaskController({ workflow: 'active' })
+		const rivalController = await createTestTaskController({ workflow: 'rival' })
+		const activeRunner = createAgentFunction(slow, { runner: createWorkflowRunner() })
+		const first = activeRunner(activeController)
+		await entered.promise
+		const bound = slow.context.tools.tool(WORKFLOW_TOOL_NAME)
+		const busyError = await readToolboxRejection(createAgentFunction(slow)(rivalController))
+		expect(isToolboxError(busyError) ? busyError.code : undefined).toBe('TOOL')
+		expect(slow.context.tools.tool(WORKFLOW_TOOL_NAME)).toBe(bound)
+		gate.resolve()
+		await first
+	})
 })
 
 describe('createWorkflowFunctions — recursion-safe registry composition', () => {
@@ -521,7 +624,7 @@ describe('createWorkflowFunctions — recursion-safe registry composition', () =
 			phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: 'review' }] }],
 		}
 		const functions = createWorkflowFunctions(runner, { agents: { review: agent } })
-		const result = await runner.execute(definition, { functions })
+		const result = await createWorkflowRunner({ functions }).execute(definition)
 		expect(result.workflow.phase('p')?.task('t')?.result?.result).toEqual({
 			success: true,
 			value: { content: 'root-agent', partial: false },
@@ -552,19 +655,17 @@ describe('createWorkflowFunctions — recursion-safe registry composition', () =
 		expect(Object.getPrototypeOf(functions)).toBeNull()
 	})
 
-	it('rejects every unregistered inherited-record name as TRANSITION in the native runner', () => {
+	it('rejects every unregistered inherited-record name as TRANSITION in the native runner', async () => {
 		const runner = createWorkflowRunner()
 		const functions = createWorkflowFunctions(runner)
+		const composed = createWorkflowRunner({ functions })
 		for (const name of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__']) {
-			const error = captureError(() =>
-				runner.execute(
-					{
-						id: `inherited-${name}`,
-						name,
-						phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: name }] }],
-					},
-					{ functions },
-				),
+			const error = await readToolboxRejection(
+				composed.execute({
+					id: `inherited-${name}`,
+					name,
+					phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: name }] }],
+				}),
 			)
 			expect(error).toBeInstanceOf(WorkflowError)
 			expect(isWorkflowError(error) ? error.code : undefined).toBe('TRANSITION')
@@ -581,15 +682,13 @@ describe('createWorkflowFunctions — recursion-safe registry composition', () =
 			})
 		}
 		const functions = createWorkflowFunctions(runner, { functions: leaves })
+		const composed = createWorkflowRunner({ functions })
 		for (const name of Object.keys(leaves)) {
-			const result = await runner.execute(
-				{
-					id: `registered-${name}`,
-					name,
-					phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: name }] }],
-				},
-				{ functions },
-			)
+			const result = await composed.execute({
+				id: `registered-${name}`,
+				name,
+				phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: name }] }],
+			})
 			expect(result.workflow.phase('p')?.task('t')?.result?.result).toEqual({
 				success: true,
 				value: name,
@@ -651,15 +750,12 @@ describe('createWorkflowFunctions — recursion-safe registry composition', () =
 				lineage: buildWorkflowLineageFixture(depth),
 				agents: { review: agent },
 			})
-			const result = await createWorkflowRunner().execute(
-				{
-					id,
-					name: id,
-					bail: true,
-					phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: 'review' }] }],
-				},
-				{ functions },
-			)
+			const result = await createWorkflowRunner({ functions }).execute({
+				id,
+				name: id,
+				bail: true,
+				phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: 'review' }] }],
+			})
 			expect(result.status).toBe(depth === MAX_WORKFLOW_CHAIN ? 'completed' : 'failed')
 			expect(provider.started).toBe(depth === MAX_WORKFLOW_CHAIN ? 1 : 0)
 		}
@@ -668,8 +764,8 @@ describe('createWorkflowFunctions — recursion-safe registry composition', () =
 
 describe('workflow/agent recursion through real providers and runners', () => {
 	it('rejects direct agent self-recursion before a second agent run', async () => {
-		const store = createInMemoryWorkflowStore()
-		const runner = createWorkflowRunner()
+		const storage = createInMemoryWorkflowStorage()
+		const runner = createWorkflowRunner({ storage })
 		const provider = new ScriptedProvider([
 			createWorkflowProviderCall('child', 'a'),
 			{ content: 'outer done' },
@@ -677,25 +773,22 @@ describe('workflow/agent recursion through real providers and runners', () => {
 		const agent = createAgent(provider, { authority: createOpenAuthority() })
 		const functions = createWorkflowFunctions(runner, {
 			agents: { a: agent },
-			store,
+			storage,
 		})
-		await runner.execute(
-			{
-				id: 'root',
-				name: 'Root',
-				phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: 'a' }] }],
-			},
-			{ functions },
-		)
-		const snapshot = await store.get('child')
+		await createWorkflowRunner({ functions, storage }).execute({
+			id: 'root',
+			name: 'Root',
+			phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: 'a' }] }],
+		})
+		const snapshot = await storage.snapshots.get('child')
 		expect(snapshot?.status).toBe('failed')
 		expect(JSON.stringify(snapshot)).toContain(`agent '${agent.id}' is already an ancestor`)
 		expect(provider.started).toBe(2)
 	})
 
 	it('rejects A to B to A re-entry while allowing both outer agents to settle', async () => {
-		const store = createInMemoryWorkflowStore()
-		const runner = createWorkflowRunner()
+		const storage = createInMemoryWorkflowStorage()
+		const runner = createWorkflowRunner({ storage })
 		const providerA = new ScriptedProvider([
 			createWorkflowProviderCall('child', 'b'),
 			{ content: 'A done' },
@@ -708,17 +801,14 @@ describe('workflow/agent recursion through real providers and runners', () => {
 		const agentB = createAgent(providerB, { authority: createOpenAuthority() })
 		const functions = createWorkflowFunctions(runner, {
 			agents: { a: agentA, b: agentB },
-			store,
+			storage,
 		})
-		await runner.execute(
-			{
-				id: 'root',
-				name: 'Root',
-				phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: 'a' }] }],
-			},
-			{ functions },
-		)
-		const snapshot = await store.get('grandchild')
+		await createWorkflowRunner({ functions, storage }).execute({
+			id: 'root',
+			name: 'Root',
+			phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: 'a' }] }],
+		})
+		const snapshot = await storage.snapshots.get('grandchild')
 		expect(snapshot?.status).toBe('failed')
 		expect(JSON.stringify(snapshot)).toContain(`agent '${agentA.id}' is already an ancestor`)
 		expect(providerA.started).toBe(2)
@@ -736,27 +826,24 @@ describe('workflow/agent recursion through real providers and runners', () => {
 			functions: { leaf: () => 'leaf' },
 			agents: { a: agent },
 		})
-		await runner.execute(
-			{
-				id: 'root',
-				name: 'Root',
-				phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: 'a' }] }],
-			},
-			{ functions },
-		)
+		await createWorkflowRunner({ functions }).execute({
+			id: 'root',
+			name: 'Root',
+			phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: 'a' }] }],
+		})
 		expect(JSON.stringify(provider.calls[1]?.messages)).toContain('is already an ancestor')
 	})
 })
 
 describe('a bound workflow tool runs under the agent authority', () => {
 	it('denies the call when the agent has no authority so the nested run never starts', async () => {
-		const store = createInMemoryWorkflowStore()
+		const storage = createInMemoryWorkflowStorage()
 		const entered = createRecorder<readonly []>()
 		const provider = new ScriptedProvider([
 			createWorkflowProviderCall('child', 'leaf'),
 			{ content: 'handled denial' },
 		])
-		const runner = createWorkflowRunner()
+		const runner = createWorkflowRunner({ storage })
 		const functions = createWorkflowFunctions(runner, {
 			functions: {
 				leaf: () => {
@@ -765,29 +852,26 @@ describe('a bound workflow tool runs under the agent authority', () => {
 				},
 			},
 			agents: { a: createAgent(provider) },
-			store,
+			storage,
 		})
-		await runner.execute(
-			{
-				id: 'root',
-				name: 'Root',
-				phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: 'a' }] }],
-			},
-			{ functions },
-		)
+		await createWorkflowRunner({ functions, storage }).execute({
+			id: 'root',
+			name: 'Root',
+			phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: 'a' }] }],
+		})
 		expect(entered.calls).toHaveLength(0)
-		expect(await store.get('child')).toBeUndefined()
+		expect(await storage.snapshots.get('child')).toBeUndefined()
 		expect(provider.started).toBe(2)
 	})
 
 	it('runs the same call under an authority that allows it', async () => {
-		const store = createInMemoryWorkflowStore()
+		const storage = createInMemoryWorkflowStorage()
 		const entered = createRecorder<readonly []>()
 		const provider = new ScriptedProvider([
 			createWorkflowProviderCall('child', 'leaf'),
 			{ content: 'done' },
 		])
-		const runner = createWorkflowRunner()
+		const runner = createWorkflowRunner({ storage })
 		const functions = createWorkflowFunctions(runner, {
 			functions: {
 				leaf: () => {
@@ -796,18 +880,15 @@ describe('a bound workflow tool runs under the agent authority', () => {
 				},
 			},
 			agents: { a: createAgent(provider, { authority: createOpenAuthority() }) },
-			store,
+			storage,
 		})
-		await runner.execute(
-			{
-				id: 'root',
-				name: 'Root',
-				phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: 'a' }] }],
-			},
-			{ functions },
-		)
+		await createWorkflowRunner({ functions, storage }).execute({
+			id: 'root',
+			name: 'Root',
+			phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: 'a' }] }],
+		})
 		expect(entered.calls).toHaveLength(1)
-		expect((await store.get('child'))?.status).toBe('completed')
+		expect((await storage.snapshots.get('child'))?.status).toBe('completed')
 	})
 })
 
@@ -850,16 +931,16 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 	})
 
 	it('completes an omitted behavior with native JSON null', async () => {
-		const store = createInMemoryWorkflowStore()
+		const storage = createInMemoryWorkflowStorage()
 		const tool = createWorkflowTool(createNestedWorkflow('omitted'), createWorkflowRunner(), {
-			store,
+			storage,
 		})
 		expect(await tool.execute({}, createTestToolContext())).toEqual({
 			status: 'completed',
 			count: 1,
 			durable: true,
 		})
-		const snapshot = await store.get('omitted')
+		const snapshot = await storage.snapshots.get('omitted')
 		expect(snapshot?.phases[0]?.tasks[0]?.result?.result).toEqual({
 			success: true,
 			value: null,
@@ -867,21 +948,21 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 	})
 
 	it('preserves the native TRANSITION WorkflowError for an unresolved named behavior', async () => {
-		const store = new RecordingWorkflowStore()
+		const storage = new RecordingWorkflowStorage()
 		const definition: WorkflowDefinition = {
 			id: 'unresolved',
 			name: 'Unresolved',
 			phases: [{ id: 'p', name: 'P', tasks: [{ id: 't', name: 'T', behavior: 'missing' }] }],
 		}
 		const error = await readToolboxRejection(
-			createWorkflowTool(definition, createWorkflowRunner(), { store }).execute(
+			createWorkflowTool(definition, createWorkflowRunner(), { storage }).execute(
 				{},
 				createTestToolContext(),
 			),
 		)
 		expect(error).toBeInstanceOf(WorkflowError)
 		expect(isWorkflowError(error) ? error.code : undefined).toBe('TRANSITION')
-		expect(store.attempts).toBe(0)
+		expect(storage.attempts).toBe(0)
 	})
 
 	it('refuses a malformed authored blob with what to correct, carrying every fault', async () => {
@@ -906,9 +987,9 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		expect(text).toContain('phases.0.concurrency: constraint')
 	})
 
-	it('reports a draft timeout outside 1..MAX_TIMER_MS as a named refusal rather than the strict gate', async () => {
+	it('reports a draft timeout outside 1..MAX_TIMEOUT_MS as a named refusal rather than the strict gate', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner())
-		for (const timeout of [0, -1, MAX_TIMER_MS + 1]) {
+		for (const timeout of [0, -1, WORKFLOW_MAX_TIMEOUT_MS + 1]) {
 			const error = await readToolboxRejection(
 				tool.execute({ phases: [{ tasks: [{ timeout }] }] }, createTestToolContext()),
 			)
@@ -957,16 +1038,16 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 	})
 
 	it('runs a leaf repaired by the draft contract such as a numeric string timeout', async () => {
-		const store = createInMemoryWorkflowStore()
+		const storage = createInMemoryWorkflowStorage()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
-			store,
+			storage,
 		})
 		const summary = await tool.execute(
 			{ id: 'repaired', phases: [{ tasks: [{ timeout: '500' }] }] },
 			createTestToolContext(),
 		)
 		expect(readToolboxSummary(summary)).toEqual({ status: 'completed', count: 1 })
-		expect((await store.get('repaired'))?.phases[0]?.tasks[0]?.timeout).toBe(500)
+		expect((await storage.snapshots.get('repaired'))?.phases[0]?.tasks[0]?.timeout).toBe(500)
 	})
 
 	it('bounds a refusal within about 2 KB regardless of fault count', async () => {
@@ -990,7 +1071,9 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 		)
 		const error = await readToolboxRejection(tool.execute({}, createTestToolContext()))
 		expect(isWorkflowError(error) ? error.code : undefined).toBe('SCHEDULE')
-		expect(error instanceof Error ? error.message : '').toContain('has no task to run')
+		expect(error instanceof Error ? error.message : '').toContain(
+			'no phases[].tasks list holds a task',
+		)
 		expect(
 			readToolboxSummary(
 				await tool.execute({ phases: [{ tasks: [{}] }] }, createTestToolContext()),
@@ -1009,7 +1092,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 
 	it('refuses hostile argument traversal before runner functions or persistence start', async () => {
 		const entered = createRecorder<readonly []>()
-		const store = new RecordingWorkflowStore()
+		const storage = new RecordingWorkflowStorage()
 		const tool = createWorkflowTool(
 			{
 				id: 'wrapped',
@@ -1024,7 +1107,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 						return 'entered'
 					},
 				},
-				store,
+				storage,
 			},
 		)
 		for (const args of [
@@ -1039,7 +1122,7 @@ describe('createWorkflowTool — authoring forms (flat / draft / full / preceden
 			expect(text).toContain(JSON.stringify(WORKFLOW_TOOL_FLAT_EXAMPLE))
 		}
 		expect(entered.calls).toHaveLength(0)
-		expect(store.attempts).toBe(0)
+		expect(storage.attempts).toBe(0)
 	})
 
 	it('throws a typed DEPTH ToolboxError for an over-deep call without running', async () => {
@@ -1221,13 +1304,13 @@ describe('createWorkflowTool — tool-through-manager execution', () => {
 
 // ── createWorkflowTool native store propagation ─────────────────────────────
 
-describe('createWorkflowTool — optional native durable store', () => {
-	it('persists the final snapshot into the provided store on a successful authored run', async () => {
-		const store = createInMemoryWorkflowStore()
+describe('createWorkflowTool — optional native durable storage', () => {
+	it('persists the final snapshot into the provided storage on a successful authored run', async () => {
+		const storage = createInMemoryWorkflowStorage()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
-			store,
+			storage,
 		})
-		expect(await store.get('authored')).toBeUndefined()
+		expect(await storage.snapshots.get('authored')).toBeUndefined()
 		expect(
 			await tool.execute({ ...createNestedWorkflow('authored') }, createTestToolContext()),
 		).toEqual({
@@ -1235,104 +1318,158 @@ describe('createWorkflowTool — optional native durable store', () => {
 			count: 1,
 			durable: true,
 		})
-		const persisted = await store.get('authored')
+		const persisted = await storage.snapshots.get('authored')
 		expect(persisted).toBeDefined()
 		expect(persisted?.status).toBe('completed')
 	})
 
-	it('round-trips the persisted snapshot through the strict contract for restoration', async () => {
-		const store = createInMemoryWorkflowStore()
+	it('persists a complete snapshot with sequence and paused state for restoration', async () => {
+		const storage = createInMemoryWorkflowStorage()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
-			store,
+			storage,
 		})
 		await tool.execute({ ...createNestedWorkflow('restorable') }, createTestToolContext())
-		const persisted = await store.get('restorable')
+		const persisted = await storage.snapshots.get('restorable')
 		expect(persisted?.phases[0]?.tasks[0]?.status).toBe('completed')
-		expect(persisted === undefined ? undefined : createRestoredWorkflow(persisted).status).toBe(
-			'completed',
-		)
+		expect(persisted?.paused).toBe(false)
+		expect(persisted?.sequence).toBeGreaterThan(0)
+		expect(persisted?.status).toBe('completed')
 	})
 
-	it('replaces the same stored workflow snapshot deterministically for repeated flat names', async () => {
-		const store = createInMemoryWorkflowStore()
+	it('refuses reusing a stored workflow id until journal and snapshot rows are removed', async () => {
+		const storage = createInMemoryWorkflowStorage()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
 			functions: { one: () => 1, two: () => 2 },
-			store,
+			storage,
 		})
 		await tool.execute({ name: 'shared', steps: [{ name: 'one' }] }, createTestToolContext())
-		expect((await store.get('shared'))?.phases).toHaveLength(1)
+		expect((await storage.snapshots.get('shared'))?.phases).toHaveLength(1)
+		const claimError = await readToolboxRejection(
+			tool.execute(
+				{ name: 'shared', steps: [{ name: 'one' }, { name: 'two' }] },
+				createTestToolContext(),
+			),
+		)
+		expect(isWorkflowError(claimError) ? claimError.code : undefined).toBe('CLAIM')
+		await storage.journal.remove('shared')
+		await storage.snapshots.delete('shared')
 		await tool.execute(
 			{ name: 'shared', steps: [{ name: 'one' }, { name: 'two' }] },
 			createTestToolContext(),
 		)
-		expect((await store.get('shared'))?.phases).toHaveLength(2)
+		expect((await storage.snapshots.get('shared'))?.phases).toHaveLength(2)
 	})
 
-	it('produces no persistence side effects when store is absent', async () => {
+	it('produces no persistence side effects when storage is absent', async () => {
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner())
 		const summary = readToolboxSummary(
 			await tool.execute({ ...createNestedWorkflow('no-store') }, createTestToolContext()),
 		)
 		expect(summary).toEqual({ status: 'completed', count: 1 })
-		// No store was supplied; nothing to assert beyond the run completing without error.
 	})
 
 	it('stops a depth refusal before native runner persistence runs', async () => {
-		const store = createInMemoryWorkflowStore()
+		const storage = createInMemoryWorkflowStorage()
 		const tool = createWorkflowTool(createNestedWorkflow('wrapped'), createWorkflowRunner(), {
-			store,
+			storage,
 			lineage: buildToolLineageFixture(MAX_WORKFLOW_CHAIN + 1),
 		})
 		await readToolboxRejection(
 			tool.execute({ ...createNestedWorkflow('unreached') }, createTestToolContext()),
 		)
-		expect(await store.get('unreached')).toBeUndefined()
+		expect(await storage.snapshots.get('unreached')).toBeUndefined()
 	})
 
-	it('records the ordered pending, running, and completed subsequence in native persistence', async () => {
-		const store = new RecordingWorkflowStore()
+	it('records the ordered start and settlement entries in native journal persistence', async () => {
+		const storage = new RecordingWorkflowStorage()
 		const tool = createWorkflowTool(createNestedWorkflow('recorded'), createWorkflowRunner(), {
-			store,
+			storage,
 		})
 		await tool.execute({}, createTestToolContext())
-		const statuses = store.snapshots.map((snapshot) => snapshot.phases[0]?.tasks[0]?.status)
-		const pending = statuses.indexOf('pending')
-		const running = statuses.indexOf('running', pending + 1)
-		const completed = statuses.indexOf('completed', running + 1)
-		expect(pending).toBeGreaterThanOrEqual(0)
-		expect(running).toBeGreaterThan(pending)
-		expect(completed).toBeGreaterThan(running)
+		const events = storage.recordedEntries.map((entry) => entry.event)
+		expect(events).toContain('execute')
+		expect(events).toContain('start')
+		expect(events).toContain('complete')
+		expect(storage.recordedSnapshots.at(-1)?.status).toBe('completed')
 	})
 
-	it('surfaces durable false and a persistence fault from an always-rejecting store', async () => {
-		const store = new RecordingWorkflowStore(Number.POSITIVE_INFINITY)
+	it('surfaces a stopped non-durable fault when the opening journal claim fails', async () => {
+		const storage = new RecordingWorkflowStorage(Number.POSITIVE_INFINITY)
 		const result = await createWorkflowTool(
 			createNestedWorkflow('rejected'),
 			createWorkflowRunner(),
-			{
-				store,
-			},
+			{ storage },
 		).execute({}, createTestToolContext())
+		expect(result).toEqual({
+			status: 'stopped',
+			count: 0,
+			durable: false,
+			fault: { checkpoint: 'initial', message: 'checkpoint refused' },
+		})
+	})
+
+	it('forwards context.signal to stop direct and composed workflow execution', async () => {
+		const calls = { direct: 0, composed: 0 }
+		const controller = new AbortController()
+		controller.abort('caller stopped')
+		const directTool = createWorkflowTool(
+			createNestedWorkflow('direct-abort'),
+			createWorkflowRunner({
+				functions: {
+					step: () => {
+						calls.direct += 1
+						return 'done'
+					},
+				},
+			}),
+		)
+		const directResult = await directTool.execute(
+			{ name: 'direct-abort', steps: [{ name: 'step' }] },
+			{ signal: controller.signal },
+		)
+		expect(directResult).toEqual({ status: 'stopped', count: 0 })
+		expect(calls.direct).toBe(0)
+
+		const composedTool = createWorkflowTool(
+			createNestedWorkflow('composed-abort'),
+			createWorkflowRunner(),
+			{
+				functions: {
+					step: () => {
+						calls.composed += 1
+						return 'done'
+					},
+				},
+			},
+		)
+		const composedResult = await composedTool.execute(
+			{ name: 'composed-abort', steps: [{ name: 'step' }] },
+			{ signal: controller.signal },
+		)
+		expect(composedResult).toEqual({ status: 'stopped', count: 0 })
+		expect(calls.composed).toBe(0)
+	})
+
+	it('surfaces durable false and a persistence fault when a later write fails', async () => {
+		const storage = new RecordingWorkflowStorage()
+		const tool = createWorkflowTool(createNestedWorkflow('fail-later'), createWorkflowRunner(), {
+			storage: {
+				journal: storage.journal,
+				snapshots: {
+					get: storage.snapshots.get.bind(storage.snapshots),
+					set: async () => {
+						throw new Error('checkpoint refused')
+					},
+					delete: storage.snapshots.delete.bind(storage.snapshots),
+				},
+				jobs: storage.jobs,
+			},
+		})
+		const result = await tool.execute({}, createTestToolContext())
 		expect(result).toMatchObject({
 			durable: false,
 			fault: { message: 'checkpoint refused' },
 		})
-	})
-
-	it('recovers durability on a fail-once store while retaining the first fault', async () => {
-		const store = new RecordingWorkflowStore(1)
-		const result = await createWorkflowTool(
-			createNestedWorkflow('fail-once'),
-			createWorkflowRunner(),
-			{
-				store,
-			},
-		).execute({}, createTestToolContext())
-		expect(result).toMatchObject({
-			durable: true,
-			fault: { checkpoint: 'initial', message: 'checkpoint refused' },
-		})
-		expect(await store.get('fail-once')).toBeDefined()
 	})
 })
 
@@ -2549,6 +2686,29 @@ describe('createAgentTool — abort fold (abort during generate settles per the 
 		const result = await tool.execute({ task: 'do it' }, createTestToolContext())
 		expect(result).toBe('partial-delegate')
 		expect(provider.started).toBe(1)
+	})
+
+	it('forwards context.signal to agent.generate and skips store persistence when aborted', async () => {
+		const backing = createInMemoryConversationStore()
+		const seen = createRecorder<readonly [string]>()
+		const provider = new ScriptedProvider([{ content: 'delegated' }])
+		const registry = createAgentRegistry({ providers: { main: provider } })
+		const tool = createAgentTool(registry, {
+			provider: 'main',
+			store: {
+				get: (id: string) => backing.get(id),
+				set: async (snapshot: Awaited<ReturnType<typeof backing.get>> & object) => {
+					seen.handler(snapshot.id)
+					await backing.set(snapshot)
+				},
+				delete: (id: string) => backing.delete(id),
+			},
+		})
+		const controller = new AbortController()
+		controller.abort('caller stopped')
+		const result = await tool.execute({ task: 'skip me' }, { signal: controller.signal })
+		expect(result).toBe('')
+		expect(seen.count).toBe(0)
 	})
 })
 
@@ -3963,6 +4123,291 @@ describe('createDatabaseTool — destroy', () => {
 				: false,
 		).toBe(true)
 	})
+
+	it('serializes concurrent create calls for the same id and constructs one handle', async () => {
+		const getGate = Promise.withResolvers<void>()
+		const getEntered = Promise.withResolvers<void>()
+		const calls = { driver: 0 }
+		const store = new GatedDefinitionStore({
+			onGet: async (id, attempt, backing) => {
+				if (attempt === 1) {
+					getEntered.resolve()
+					await getGate.promise
+				}
+				return backing.get(id)
+			},
+		})
+		const tool = createDatabaseTool({
+			store,
+			drivers: {
+				memory: () => {
+					calls.driver += 1
+					return createInMemoryDriver()
+				},
+			},
+		})
+		const first = tool.execute(
+			{ operation: 'create', id: 'shop', tables: createItemTables() },
+			createTestToolContext(),
+		)
+		await getEntered.promise
+		const second = tool.execute(
+			{ operation: 'create', id: 'shop', tables: createItemTables() },
+			createTestToolContext(),
+		)
+		getGate.resolve()
+		const firstResult = await first
+		const secondError = await readToolboxRejection(second)
+
+		expect(firstResult).toEqual({ id: 'shop', tables: ['items'] })
+		expect(isToolboxError(secondError) ? secondError.code : undefined).toBe('TOOL')
+		expect(secondError instanceof Error ? secondError.message : '').toContain('already exists')
+		expect(calls.driver).toBe(1)
+	})
+
+	it('closes the constructed handle when store.set rejects during create', async () => {
+		const driver = new ClosingGateDriver()
+		const store = new GatedDefinitionStore({
+			onSet: async () => {
+				throw new Error('store write failed')
+			},
+		})
+		const tool = createDatabaseTool({
+			store,
+			drivers: { memory: () => driver },
+		})
+		const error = await readToolboxRejection(
+			tool.execute(
+				{ operation: 'create', id: 'shop', tables: createItemTables() },
+				createTestToolContext(),
+			),
+		)
+		expect(error instanceof Error ? error.message : '').toContain('store write failed')
+		expect(driver.closeCalls).toBe(1)
+		const readError = await readToolboxRejection(
+			tool.execute({ operation: 'tables', id: 'shop' }, createTestToolContext()),
+		)
+		expect(isToolboxError(readError) ? readError.code : undefined).toBe('TOOL')
+	})
+
+	it('evicts before awaiting close on destroy and deletes from store even when close throws', async () => {
+		const entered = Promise.withResolvers<void>()
+		const gate = Promise.withResolvers<void>()
+		const driver = new ClosingGateDriver({ entered, gate: gate.promise })
+		const store = createInMemoryDefinitionStore()
+		const tool = createDatabaseTool({
+			store,
+			drivers: { memory: () => driver },
+		})
+		await tool.execute(
+			{ operation: 'create', id: 'shop', tables: createItemTables() },
+			createTestToolContext(),
+		)
+		const firstDestroy = tool.execute({ operation: 'destroy', id: 'shop' }, createTestToolContext())
+		await entered.promise
+		const readDuringClose = await readToolboxRejection(
+			tool.execute({ operation: 'tables', id: 'shop' }, createTestToolContext()),
+		)
+		expect(isToolboxError(readDuringClose) ? readDuringClose.code : undefined).toBe('TOOL')
+		const secondDestroy = tool.execute(
+			{ operation: 'destroy', id: 'shop' },
+			createTestToolContext(),
+		)
+		gate.resolve()
+		expect(await firstDestroy).toEqual({ id: 'shop', destroyed: true })
+		expect(await secondDestroy).toEqual({ id: 'shop', destroyed: false })
+		expect(driver.closeCalls).toBe(1)
+
+		const failingDriver = new ClosingGateDriver({ failure: new Error('close exploded') })
+		const failingStore = createInMemoryDefinitionStore()
+		const failingTool = createDatabaseTool({
+			store: failingStore,
+			drivers: { memory: () => failingDriver },
+		})
+		await failingTool.execute(
+			{ operation: 'create', id: 'broken', tables: createItemTables() },
+			createTestToolContext(),
+		)
+		const destroyError = await readToolboxRejection(
+			failingTool.execute({ operation: 'destroy', id: 'broken' }, createTestToolContext()),
+		)
+		expect(destroyError instanceof Error ? destroyError.message : '').toContain('close exploded')
+		expect(await failingStore.get('broken')).toBeUndefined()
+		const afterError = await readToolboxRejection(
+			failingTool.execute({ operation: 'tables', id: 'broken' }, createTestToolContext()),
+		)
+		expect(isToolboxError(afterError) ? afterError.code : undefined).toBe('TOOL')
+	})
+
+	it('never resurrects a database when destroy runs during an in-flight resolve', async () => {
+		const resolveEntered = Promise.withResolvers<void>()
+		const resolveGate = Promise.withResolvers<DatabaseDefinition | undefined>()
+		const calls = { driver: 0 }
+		const store = new GatedDefinitionStore({
+			seed: [createTestDefinition('shop')],
+			onGet: (id, attempt, backing) => {
+				if (attempt === 1) {
+					resolveEntered.resolve()
+					return resolveGate.promise
+				}
+				return backing.get(id)
+			},
+		})
+		const tool = createDatabaseTool({
+			store,
+			drivers: {
+				memory: () => {
+					calls.driver += 1
+					return createInMemoryDriver()
+				},
+			},
+		})
+		const pendingRead = tool.execute({ operation: 'tables', id: 'shop' }, createTestToolContext())
+		await resolveEntered.promise
+		const destroyed = await tool.execute(
+			{ operation: 'destroy', id: 'shop' },
+			createTestToolContext(),
+		)
+		resolveGate.resolve(createTestDefinition('shop'))
+		const readError = await readToolboxRejection(pendingRead)
+
+		expect(destroyed).toEqual({ id: 'shop', destroyed: true })
+		expect(isToolboxError(readError) ? readError.code : undefined).toBe('TOOL')
+		expect(calls.driver).toBe(0)
+		expect(await store.get('shop')).toBeUndefined()
+		const laterError = await readToolboxRejection(
+			tool.execute({ operation: 'tables', id: 'shop' }, createTestToolContext()),
+		)
+		expect(isToolboxError(laterError) ? laterError.code : undefined).toBe('TOOL')
+	})
+
+	it('evicts and closes a straggler handle resolved while destroy awaits store.delete', async () => {
+		const deleteEntered = Promise.withResolvers<void>()
+		const deleteGate = Promise.withResolvers<void>()
+		const firstDriver = new ClosingGateDriver()
+		const stragglerDriver = new ClosingGateDriver()
+		const drivers = [firstDriver, stragglerDriver]
+		const minted = { index: 0 }
+		const store = new GatedDefinitionStore({
+			onDelete: async (id, _attempt, backing) => {
+				deleteEntered.resolve()
+				await deleteGate.promise
+				await backing.delete(id)
+			},
+		})
+		const tool = createDatabaseTool({
+			store,
+			drivers: {
+				memory: () => {
+					const driver = drivers[minted.index] ?? createInMemoryDriver()
+					minted.index += 1
+					return driver
+				},
+			},
+		})
+		await tool.execute(
+			{ operation: 'create', id: 'shop', tables: createItemTables() },
+			createTestToolContext(),
+		)
+		const destroying = tool.execute({ operation: 'destroy', id: 'shop' }, createTestToolContext())
+		await deleteEntered.promise
+		await tool.execute({ operation: 'tables', id: 'shop' }, createTestToolContext())
+		deleteGate.resolve()
+
+		expect(await destroying).toEqual({ id: 'shop', destroyed: true })
+		expect(firstDriver.closeCalls).toBe(1)
+		expect(stragglerDriver.closeCalls).toBe(1)
+		const afterError = await readToolboxRejection(
+			tool.execute({ operation: 'tables', id: 'shop' }, createTestToolContext()),
+		)
+		expect(isToolboxError(afterError) ? afterError.code : undefined).toBe('TOOL')
+	})
+
+	it('closes cached handle when store.delete rejects and releases lock when store.get rejects', async () => {
+		const cachedDriver = new ClosingGateDriver()
+		const deleteFailStore = new GatedDefinitionStore({
+			onDelete: async () => {
+				throw new Error('store delete failed')
+			},
+		})
+		const cachedTool = createDatabaseTool({
+			store: deleteFailStore,
+			drivers: { memory: () => cachedDriver },
+		})
+		await cachedTool.execute(
+			{ operation: 'create', id: 'shop', tables: createItemTables() },
+			createTestToolContext(),
+		)
+		const deleteError = await readToolboxRejection(
+			cachedTool.execute({ operation: 'destroy', id: 'shop' }, createTestToolContext()),
+		)
+		expect(deleteError instanceof Error ? deleteError.message : '').toContain('store delete failed')
+		expect(cachedDriver.closeCalls).toBe(1)
+
+		const getFailStore = new GatedDefinitionStore({
+			onGet: async (_id, attempt) => {
+				if (attempt === 1) throw new Error('store get failed')
+				return undefined
+			},
+		})
+		const uncachedTool = createDatabaseTool({
+			store: getFailStore,
+			drivers: { memory: createInMemoryDriver },
+		})
+		const getError = await readToolboxRejection(
+			uncachedTool.execute({ operation: 'destroy', id: 'ghost' }, createTestToolContext()),
+		)
+		expect(getError instanceof Error ? getError.message : '').toContain('store get failed')
+		expect(
+			await uncachedTool.execute(
+				{ operation: 'create', id: 'ghost', tables: createItemTables() },
+				createTestToolContext(),
+			),
+		).toEqual({ id: 'ghost', tables: ['items'] })
+	})
+
+	it('forwards context.signal with and without timeout on operations supporting OperationOptions', async () => {
+		for (const timeout of [undefined, 60_000]) {
+			const tool = createDatabaseTool(timeout === undefined ? {} : { timeout })
+			await tool.execute(
+				{ operation: 'create', id: 'shop', tables: createItemTables() },
+				createTestToolContext(),
+			)
+			await tool.execute(
+				{ operation: 'add', id: 'shop', table: 'items', row: createItemRow('a') },
+				createTestToolContext(),
+			)
+			const controller = new AbortController()
+			controller.abort('caller stopped')
+			const abortedContext = { signal: controller.signal }
+			const calls: ReadonlyArray<Readonly<Record<string, unknown>>> = [
+				{ operation: 'records', id: 'shop', table: 'items' },
+				{ operation: 'count', id: 'shop', table: 'items' },
+				{
+					operation: 'aggregate',
+					id: 'shop',
+					table: 'items',
+					function: 'count',
+					column: 'id',
+				},
+				{ operation: 'add', id: 'shop', table: 'items', row: createItemRow('b') },
+				{ operation: 'set', id: 'shop', table: 'items', row: createItemRow('a') },
+				{ operation: 'update', id: 'shop', table: 'items', key: 'a', changes: { price: 2 } },
+				{ operation: 'remove', id: 'shop', table: 'items', key: 'a' },
+			]
+			for (const call of calls) {
+				const error = await readToolboxRejection(tool.execute(call, abortedContext))
+				expect(isToolboxError(error) ? error.code : undefined).toBe('DATABASE')
+				expect(isToolboxError(error) ? error.context?.code : undefined).toBe('ABORTED')
+			}
+			expect(
+				await tool.execute(
+					{ operation: 'get', id: 'shop', table: 'items', key: 'a' },
+					abortedContext,
+				),
+			).toEqual({ row: createItemRow('a') })
+		}
+	})
 })
 
 describe('createDatabaseTool — error paths', () => {
@@ -4949,6 +5394,29 @@ describe('createRelationTool — error mapping (RelationError → typed RELATION
 		)
 		expect(isToolboxError(error) ? error.code : undefined).toBe('RELATION')
 		expect(isToolboxError(error) ? error.context?.code : undefined).toBe('UNKNOWN_RELATION')
+	})
+
+	it('forwards context.signal to every relation operation', async () => {
+		const manager = buildRelationManager()
+		await seedAccount(manager, 'a1')
+		await seedRep(manager, 'r1')
+		const tool = createRelationTool({ managers: { shop: manager } })
+		const controller = new AbortController()
+		controller.abort('caller stopped')
+		const abortedContext = { signal: controller.signal }
+		const calls: ReadonlyArray<Readonly<Record<string, unknown>>> = [
+			{ operation: 'load', model: 'accounts', key: 'a1' },
+			{ operation: 'load', model: 'accounts', key: ['a1'] },
+			{ operation: 'find', model: 'accounts' },
+			{ operation: 'link', model: 'accounts', key: 'a1', relation: 'reps', target: 'r1' },
+			{ operation: 'unlink', model: 'accounts', key: 'a1', relation: 'reps', target: 'r1' },
+			{ operation: 'links', model: 'accounts', key: 'a1', relation: 'reps' },
+		]
+		for (const call of calls) {
+			const error = await readToolboxRejection(tool.execute(call, abortedContext))
+			expect(isToolboxError(error) ? error.code : undefined).toBe('DATABASE')
+			expect(isToolboxError(error) ? error.context?.code : undefined).toBe('ABORTED')
+		}
 	})
 })
 

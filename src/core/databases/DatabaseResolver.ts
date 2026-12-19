@@ -39,6 +39,9 @@ import { expandTables } from '../compilers.js'
  */
 export class DatabaseResolver implements DatabaseResolverInterface {
 	readonly #handles: Map<string, DatabaseInterface>
+	readonly #inflight = new Map<string, Promise<DatabaseInterface>>()
+	readonly #resolving = new Map<string, number>()
+	readonly #generations = new Map<string, number>()
 	readonly #drivers: Readonly<Record<string, () => DriverInterface>>
 	readonly #generator: KeyFunction | undefined
 	readonly #store: DefinitionStoreInterface | undefined
@@ -116,6 +119,7 @@ export class DatabaseResolver implements DatabaseResolverInterface {
 	 * @returns Nothing
 	 */
 	set(id: string, database: DatabaseInterface): void {
+		this.#invalidate(id)
 		this.#handles.set(id, database)
 	}
 
@@ -126,6 +130,7 @@ export class DatabaseResolver implements DatabaseResolverInterface {
 	 * @returns Nothing
 	 */
 	delete(id: string): void {
+		this.#invalidate(id)
 		this.#handles.delete(id)
 	}
 
@@ -139,34 +144,90 @@ export class DatabaseResolver implements DatabaseResolverInterface {
 	async resolve(id: string): Promise<DatabaseInterface> {
 		const cached = this.#handles.get(id)
 		if (cached !== undefined) return cached
-		if (this.#store !== undefined) {
-			const definition = await this.#store.get(id)
-			if (definition !== undefined) {
-				const factory = this.#drivers[definition.driver]
-				if (factory === undefined) {
-					throw new ToolboxError(
-						'TOOL',
-						`database ${preview(id)} names unknown driver ${preview(definition.driver)}; register it in the tool's drivers, one of ${renderCandidates(Object.keys(this.#drivers))}`,
-						{ id, driver: definition.driver },
-					)
-				}
-				const handle = createDatabase({
-					driver: factory(),
-					tables: expandTables(definition.tables),
-					name: id,
-					...(definition.primary === undefined ? {} : { primary: definition.primary }),
-					...(definition.indexes === undefined ? {} : { indexes: definition.indexes }),
-					...(definition.version === undefined ? {} : { version: definition.version }),
-					...(this.#generator === undefined ? {} : { generator: this.#generator }),
-				})
-				this.set(id, handle)
-				return handle
+		const pending = this.#inflight.get(id)
+		if (pending !== undefined) return pending
+		if (this.#store === undefined) {
+			throw new ToolboxError(
+				'TOOL',
+				`unknown database ${preview(id)}; define it first with { "operation": "create", "id", "tables" }`,
+				{ id },
+			)
+		}
+		const generation = this.#generations.get(id) ?? 0
+		this.#resolving.set(id, (this.#resolving.get(id) ?? 0) + 1)
+		const slot: { settled: boolean; promise: Promise<DatabaseInterface> | undefined } = {
+			settled: false,
+			promise: undefined,
+		}
+		const promise = this.#hydrate(id, generation, slot)
+		slot.promise = promise
+		if (!slot.settled && (this.#generations.get(id) ?? 0) === generation) {
+			this.#inflight.set(id, promise)
+		}
+		return promise
+	}
+
+	#invalidate(id: string): void {
+		this.#inflight.delete(id)
+		if (this.#resolving.has(id)) {
+			this.#generations.set(id, (this.#generations.get(id) ?? 0) + 1)
+		}
+	}
+
+	async #hydrate(
+		id: string,
+		generation: number,
+		slot: { settled: boolean; promise: Promise<DatabaseInterface> | undefined },
+	): Promise<DatabaseInterface> {
+		try {
+			const definition = await this.#store?.get(id)
+			if ((this.#generations.get(id) ?? 0) !== generation) {
+				const replaced = this.#handles.get(id)
+				if (replaced !== undefined) return replaced
+				throw new ToolboxError(
+					'TOOL',
+					`unknown database ${preview(id)}; define it first with { "operation": "create", "id", "tables" }`,
+					{ id },
+				)
+			}
+			if (definition === undefined) {
+				throw new ToolboxError(
+					'TOOL',
+					`unknown database ${preview(id)}; define it first with { "operation": "create", "id", "tables" }`,
+					{ id },
+				)
+			}
+			const factory = this.#drivers[definition.driver]
+			if (factory === undefined) {
+				throw new ToolboxError(
+					'TOOL',
+					`database ${preview(id)} names unknown driver ${preview(definition.driver)}; register it in the tool's drivers, one of ${renderCandidates(Object.keys(this.#drivers))}`,
+					{ id, driver: definition.driver },
+				)
+			}
+			const handle = createDatabase({
+				driver: factory(),
+				tables: expandTables(definition.tables),
+				name: id,
+				...(definition.primary === undefined ? {} : { primary: definition.primary }),
+				...(definition.indexes === undefined ? {} : { indexes: definition.indexes }),
+				...(definition.version === undefined ? {} : { version: definition.version }),
+				...(this.#generator === undefined ? {} : { generator: this.#generator }),
+			})
+			this.#handles.set(id, handle)
+			return handle
+		} finally {
+			slot.settled = true
+			if (slot.promise !== undefined && this.#inflight.get(id) === slot.promise) {
+				this.#inflight.delete(id)
+			}
+			const remaining = (this.#resolving.get(id) ?? 1) - 1
+			if (remaining <= 0) {
+				this.#resolving.delete(id)
+				this.#generations.delete(id)
+			} else {
+				this.#resolving.set(id, remaining)
 			}
 		}
-		throw new ToolboxError(
-			'TOOL',
-			`unknown database ${preview(id)}; define it first with { "operation": "create", "id", "tables" }`,
-			{ id },
-		)
 	}
 }

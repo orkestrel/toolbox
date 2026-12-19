@@ -1,7 +1,7 @@
 import { createTerminalManager } from '@orkestrel/terminal'
 import { createScratch } from '@orkestrel/test/server'
 import { createTerminalRoutes } from '@src/server'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -17,10 +17,13 @@ import {
 	MATRICES_DIRECTORY,
 	readAvailable,
 	readToolboxMatrix,
+	RecordingSSEStream,
 	TERMINAL_CONNECTION_EVENTS,
 	TERMINAL_CONNECTION_SPOKEN_RULES,
 	TERMINAL_CONNECTION_STATES,
 	TerminalConnectionScenarioContext,
+	TLA_CASES,
+	TLA_DIRECTORY,
 	WORKSPACE_ROOT,
 } from './setupServer.js'
 
@@ -178,5 +181,50 @@ function isToolboxError(value) {
 
 		const cases = await collectTerminalConnectionCases()
 		expect(cases).toHaveLength(33)
+	})
+
+	it('records writes, comments, and runs re-entrant hooks in RecordingSSEStream', async () => {
+		const observed: string[] = []
+		const stream = new RecordingSSEStream({
+			onWrite: (message) => observed.push(`write:${message.event ?? ''}`),
+			onComment: (_text, inner) => {
+				observed.push('comment')
+				inner.end()
+			},
+		})
+		const reading = readAvailable(stream.response)
+		expect(stream.write({ event: 'pending', data: '{}' })).toBeTypeOf('boolean')
+		await stream.drain()
+		stream.comment('')
+		expect(stream.writes).toEqual(['pending'])
+		expect(stream.comments).toEqual([''])
+		expect(observed).toEqual(['write:pending', 'comment'])
+		expect(stream.closed).toBe(true)
+		expect(await reading).toContain('event: pending')
+	})
+})
+
+describe('TLA_CASES', () => {
+	it('resolves the tracked TLA-ts directory and deeply freezes sorted case definitions', () => {
+		expect(existsSync(WORKSPACE_ROOT)).toBe(true)
+		expect(existsSync(TLA_DIRECTORY)).toBe(true)
+		const names = TLA_CASES.map((entry) => entry.name)
+		expect(names).toEqual(names.toSorted((left, right) => left.localeCompare(right, 'en')))
+		expect(Object.isFrozen(TLA_CASES)).toBe(true)
+		for (const entry of TLA_CASES) {
+			expect(existsSync(join(TLA_DIRECTORY, `${entry.name}.tla.ts`))).toBe(true)
+			expect(readFileSync(join(TLA_DIRECTORY, `${entry.name}.tla.ts`), 'utf8')).toContain(
+				'// Traces:',
+			)
+			expect(Object.isFrozen(entry)).toBe(true)
+			expect(Object.isFrozen(entry.subjects)).toBe(true)
+			expect(Object.isFrozen(entry.invariants)).toBe(true)
+			expect(Object.isFrozen(entry.controls)).toBe(true)
+			expect(entry.invariants.length).toBeGreaterThan(0)
+			expect(entry.controls.length).toBeGreaterThan(0)
+			for (const control of entry.controls) {
+				expect(Object.isFrozen(control)).toBe(true)
+			}
+		}
 	})
 })

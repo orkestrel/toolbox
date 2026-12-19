@@ -3,7 +3,12 @@ import { createTerminalManager } from '@orkestrel/terminal'
 import { isToolboxError } from '@src/core'
 import { TerminalConnection } from '@src/server'
 import { captureToolboxFailure, createTestTimer } from '../../../setup.js'
-import { constructTerminalConnection, readAvailable } from '../../../setupServer.js'
+import {
+	constructTerminalConnection,
+	createTerminalTextForm,
+	readAvailable,
+	RecordingSSEStream,
+} from '../../../setupServer.js'
 import { describe, expect, it } from 'vitest'
 
 describe('TerminalConnection', () => {
@@ -107,6 +112,165 @@ describe('TerminalConnection', () => {
 		await readAvailable(response)
 
 		expect(manager.emitter.count('pending')).toBe(0)
+	})
+})
+
+describe('TerminalConnection — re-entrant close and abort teardown guards', () => {
+	it('tears down without commenting or re-arming when token validation aborts the request', async () => {
+		const timer = createTestTimer()
+		const manager = createTerminalManager()
+		manager.add('assistant')
+		const controller = new AbortController()
+		const stream = new RecordingSSEStream()
+		const connection = new TerminalConnection(manager, {
+			name: 'assistant',
+			request: new Request('http://x/terminals/assistant', { signal: controller.signal }),
+			stream,
+			token: () => {
+				controller.abort()
+				return true
+			},
+			timer: timer.timer,
+			keepalive: 1000,
+		})
+
+		const response = connection.open()
+		timer.fire(0)
+		await readAvailable(response)
+
+		expect(stream.comments).toEqual([])
+		expect(timer.armed).toBe(1)
+		expect(timer.cancelled).toBe(1)
+		expect(manager.emitter.count('pending')).toBe(0)
+		expect(manager.emitter.count('expire')).toBe(0)
+		expect(stream.closed).toBe(true)
+	})
+
+	it('tears down without commenting or re-arming when token validation ends the stream', async () => {
+		const timer = createTestTimer()
+		const manager = createTerminalManager()
+		manager.add('assistant')
+		const stream = new RecordingSSEStream()
+		const connection = new TerminalConnection(manager, {
+			name: 'assistant',
+			request: new Request('http://x/terminals/assistant'),
+			stream,
+			token: () => {
+				stream.end()
+				return true
+			},
+			timer: timer.timer,
+			keepalive: 1000,
+		})
+
+		const response = connection.open()
+		timer.fire(0)
+		await readAvailable(response)
+
+		expect(stream.comments).toEqual([])
+		expect(timer.armed).toBe(1)
+		expect(timer.cancelled).toBe(1)
+		expect(manager.emitter.count('pending')).toBe(0)
+		expect(manager.emitter.count('expire')).toBe(0)
+	})
+
+	it('tears down without calling token or re-arming when tick fires after request abort', async () => {
+		const timer = createTestTimer()
+		const manager = createTerminalManager()
+		manager.add('assistant')
+		const controller = new AbortController()
+		const stream = new RecordingSSEStream()
+		const tokenCalls: number[] = []
+		const request = new Request('http://x/terminals/assistant', { signal: controller.signal })
+		const connection = new TerminalConnection(manager, {
+			name: 'assistant',
+			request,
+			stream,
+			token: () => {
+				tokenCalls.push(1)
+				return true
+			},
+			timer: timer.timer,
+			keepalive: 1000,
+		})
+
+		// Register on request.signal before open() so this listener runs while request.signal.aborted is true and before #destroyHandler cancels the timer.
+		request.signal.addEventListener(
+			'abort',
+			() => {
+				timer.fire(0)
+			},
+			{ once: true },
+		)
+		const response = connection.open()
+		controller.abort()
+		await readAvailable(response)
+
+		expect(stream.comments).toEqual([])
+		expect(tokenCalls).toEqual([])
+		expect(timer.armed).toBe(1)
+		expect(timer.cancelled).toBe(1)
+	})
+
+	it('tears down without re-arming when comment closes the stream or aborts the request', async () => {
+		const timer = createTestTimer()
+		const manager = createTerminalManager()
+		manager.add('assistant')
+		const controller = new AbortController()
+		const stream = new RecordingSSEStream({
+			onComment: (_text, inner) => {
+				inner.end()
+			},
+		})
+		const connection = new TerminalConnection(manager, {
+			name: 'assistant',
+			request: new Request('http://x/terminals/assistant', { signal: controller.signal }),
+			stream,
+			token: () => true,
+			timer: timer.timer,
+			keepalive: 1000,
+		})
+
+		const response = connection.open()
+		timer.fire(0)
+		await readAvailable(response)
+
+		expect(timer.armed).toBe(1)
+		expect(timer.cancelled).toBe(1)
+		expect(manager.emitter.count('pending')).toBe(0)
+		expect(manager.emitter.count('expire')).toBe(0)
+	})
+
+	it('tears down without subscribing or arming a timer when replay closes or aborts synchronously', async () => {
+		const timer = createTestTimer()
+		const manager = createTerminalManager()
+		manager.add('user')
+		manager.add('assistant')
+		void manager.ask('user', 'assistant', createTerminalTextForm('First')).catch(() => undefined)
+		void manager.ask('user', 'assistant', createTerminalTextForm('Second')).catch(() => undefined)
+		const controller = new AbortController()
+		const stream = new RecordingSSEStream({
+			onWrite: () => {
+				controller.abort()
+			},
+		})
+		const connection = new TerminalConnection(manager, {
+			name: 'assistant',
+			request: new Request('http://x/terminals/assistant', { signal: controller.signal }),
+			stream,
+			token: () => true,
+			timer: timer.timer,
+			keepalive: 1000,
+		})
+
+		const response = connection.open()
+		await readAvailable(response)
+
+		expect(stream.writes).toHaveLength(1)
+		expect(timer.armed).toBe(0)
+		expect(manager.emitter.count('pending')).toBe(0)
+		expect(manager.emitter.count('expire')).toBe(0)
+		expect(stream.closed).toBe(true)
 	})
 })
 

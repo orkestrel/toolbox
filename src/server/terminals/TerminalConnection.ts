@@ -136,7 +136,15 @@ export class TerminalConnection implements TerminalConnectionInterface {
 		}
 		if (this.#cancel !== undefined) return this.#stream.response
 		for (const form of this.#manager.pending(this.#name)) {
+			if (this.#stream.closed || this.#request.signal.aborted) {
+				this.#destroy()
+				return this.#stream.response
+			}
 			this.#write(serializePending(form))
+		}
+		if (this.#stream.closed || this.#request.signal.aborted) {
+			this.#destroy()
+			return this.#stream.response
 		}
 		this.#manager.emitter.on('pending', this.#pendingHandler)
 		this.#manager.emitter.on('expire', this.#expireHandler)
@@ -155,28 +163,42 @@ export class TerminalConnection implements TerminalConnectionInterface {
 
 	#pending(form: PendingForm): void {
 		if (form.to !== this.#name) return
-		if (this.#stream.closed) {
+		if (this.#stream.closed || this.#request.signal.aborted) {
 			this.#destroy()
 			return
 		}
 		this.#write(serializePending(form))
+		if (this.#stream.closed || this.#request.signal.aborted) {
+			this.#destroy()
+		}
 	}
 
 	#expire(to: string, id: string): void {
 		if (to !== this.#name) return
-		if (this.#stream.closed) {
+		if (this.#stream.closed || this.#request.signal.aborted) {
 			this.#destroy()
 			return
 		}
 		this.#write(serializeExpire(id))
+		if (this.#stream.closed || this.#request.signal.aborted) {
+			this.#destroy()
+		}
 	}
 
 	#tick(): void {
-		if (this.#stream.closed || !this.#accepted()) {
+		if (this.#stream.closed || this.#request.signal.aborted || !this.#accepted()) {
+			this.#destroy()
+			return
+		}
+		if (this.#stream.closed || this.#request.signal.aborted) {
 			this.#destroy()
 			return
 		}
 		this.#stream.comment('')
+		if (this.#stream.closed || this.#request.signal.aborted) {
+			this.#destroy()
+			return
+		}
 		this.#cancel = this.#timer(this.#tickHandler, this.#keepalive)
 	}
 

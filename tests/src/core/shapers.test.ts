@@ -12,8 +12,10 @@ import {
 import type { AgentToolArguments, WorkspaceOperation } from '@src/core'
 import { createContract, isRecord } from '@orkestrel/contract'
 import type { Infer, JSONValue } from '@orkestrel/contract'
-import { createWorkflowContract, MAX_TIMER_MS } from '@orkestrel/workflow'
+import { workflowDefinitionContract } from '@orkestrel/workflow'
 import { describe, expect, expectTypeOf, it } from 'vitest'
+
+const WORKFLOW_MAX_TIMEOUT_MS = 2_147_483_647
 
 // tests/src/core/shapers.test.ts — mirrors src/core/shapers.ts. Each shape compiles
 // (`createContract`, `@orkestrel/contract`) into a lockstep guard/parser/schema/generator
@@ -201,14 +203,14 @@ describe('workflowDraftShape — the lenient draft (ids/names optional at every 
 		expect(contract.is({ phases: [{ tasks: [], concurrency: 0 }] })).toBe(false)
 	})
 
-	it('accepts timeout 1 and MAX_TIMER_MS, and rejects 0 and max + 1, as the strict contract does', () => {
-		const strict = createWorkflowContract()
-		for (const timeout of [1, MAX_TIMER_MS]) {
+	it('accepts timeout 1 and MAX_TIMEOUT_MS, and rejects 0 and max + 1, as the strict contract does', () => {
+		const strict = workflowDefinitionContract
+		for (const timeout of [1, WORKFLOW_MAX_TIMEOUT_MS]) {
 			const draft = { phases: [{ tasks: [{ timeout }] }] }
 			expect(contract.is(draft)).toBe(true)
 			expect(strict.is(completeDraft(draft))).toBe(true)
 		}
-		for (const timeout of [0, MAX_TIMER_MS + 1]) {
+		for (const timeout of [0, WORKFLOW_MAX_TIMEOUT_MS + 1]) {
 			const draft = { phases: [{ tasks: [{ timeout }] }] }
 			expect(contract.is(draft)).toBe(false)
 			expect(strict.is(completeDraft(draft))).toBe(false)
@@ -216,7 +218,7 @@ describe('workflowDraftShape — the lenient draft (ids/names optional at every 
 	})
 
 	it('accepts concurrency up to the safe integers, and rejects past them, as the strict contract does', () => {
-		const strict = createWorkflowContract()
+		const strict = workflowDefinitionContract
 		const fits = { phases: [{ tasks: [], concurrency: Number.MAX_SAFE_INTEGER }] }
 		expect(contract.is(fits)).toBe(true)
 		expect(strict.is(completeDraft(fits))).toBe(true)

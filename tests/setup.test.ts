@@ -4,7 +4,7 @@ import { createInMemoryDriver } from '@orkestrel/database'
 import { createTerminalManager } from '@orkestrel/terminal'
 import { createRecorder, waitForAbort } from '@orkestrel/test'
 import { createTool } from '@orkestrel/tool'
-import { createWorkflowRunner } from '@orkestrel/workflow'
+import { buildEntryId, createWorkflowRunner } from '@orkestrel/workflow'
 import { createWorkspaceManager } from '@orkestrel/workspace'
 import { createDatabaseTool, createWorkflowTool } from '@src/core'
 import {
@@ -23,6 +23,7 @@ import {
 	buildWorkspaceSeed,
 	CallerInstance,
 	captureToolboxFailure,
+	ClosingGateDriver,
 	collectDatabaseDispatchCases,
 	collectOwnStrings,
 	collectToolPages,
@@ -50,6 +51,7 @@ import {
 	DESK_OPERATIONS,
 	DESK_TEXT,
 	executeThroughManager,
+	GatedDefinitionStore,
 	JunctionFaultDriver,
 	LOOKALIKE_PATHS,
 	LOOKALIKE_SEED,
@@ -60,7 +62,7 @@ import {
 	readToolboxRejection,
 	readToolboxSummary,
 	RecordingToolManager,
-	RecordingWorkflowStore,
+	RecordingWorkflowStorage,
 	releaseTestTaskControllers,
 	renderRequestText,
 	RETURNS_SEED,
@@ -70,6 +72,7 @@ import {
 	seedContact,
 	seedRep,
 	seedWorkspaceDesk,
+	SyncThrowAgent,
 	TOOLBOX_TERMINALS,
 	ToolboxValue,
 	WORKFLOW_LINEAGE_AXES,
@@ -145,32 +148,48 @@ describe('setup', () => {
 		expect(wired.aborted).toBe(true)
 	})
 
-	it('records snapshots and leading rejections in RecordingWorkflowStore', async () => {
-		const store = new RecordingWorkflowStore()
-		const first: Parameters<typeof store.set>[0] = {
+	it('records journal entries, snapshots, and leading rejections in RecordingWorkflowStorage', async () => {
+		const storage = new RecordingWorkflowStorage()
+		const first: Parameters<typeof storage.snapshots.set>[0] = {
 			id: 'wf',
 			name: 'wf',
 			status: 'running',
 			bail: false,
+			paused: false,
+			sequence: 0,
 			phases: [],
 			created: 1,
 			updated: 1,
 		}
-		const second = { ...first, updated: 2 }
+		const second = { ...first, sequence: 1, updated: 2 }
+		const entry: Parameters<typeof storage.journal.save>[0] = {
+			id: buildEntryId('wf', 0),
+			run: 'wf',
+			sequence: 0,
+			event: 'execute',
+			owner: 'test',
+			timestamp: 1,
+			path: [],
+			snapshot: first,
+		}
 
-		await store.set(first)
-		await store.set(second)
-		expect(store.attempts).toBe(2)
-		expect(await store.get('wf')).toEqual(second)
-		await store.delete('wf')
-		expect(await store.get('wf')).toBeUndefined()
+		await storage.journal.save(entry)
+		await storage.snapshots.set(first)
+		await storage.snapshots.set(second)
+		expect(storage.attempts).toBe(3)
+		expect(storage.recordedEntries).toEqual([entry])
+		expect(await storage.snapshots.get('wf')).toEqual(second)
+		await storage.snapshots.delete('wf')
+		expect(await storage.snapshots.get('wf')).toBeUndefined()
 
-		const failingStore = new RecordingWorkflowStore(2)
-		await expect(failingStore.set(first)).rejects.toThrow('checkpoint refused')
-		await expect(failingStore.set(first)).rejects.toThrow('checkpoint refused')
-		await failingStore.set(first)
-		expect(failingStore.attempts).toBe(3)
-		expect(failingStore.snapshots).toEqual([first])
+		const failingStorage = new RecordingWorkflowStorage(2)
+		await expect(failingStorage.journal.save(entry)).rejects.toThrow('checkpoint refused')
+		await expect(failingStorage.snapshots.set(first)).rejects.toThrow('checkpoint refused')
+		await failingStorage.journal.save(entry)
+		await failingStorage.snapshots.set(first)
+		expect(failingStorage.attempts).toBe(4)
+		expect(failingStorage.recordedEntries).toEqual([entry])
+		expect(failingStorage.recordedSnapshots).toEqual([first])
 	})
 
 	it('replays scripted turns, records tools, honours abort, and throws failure in ScriptedProvider', async () => {
@@ -200,6 +219,18 @@ describe('setup', () => {
 		const failure = new Error('scripted failure')
 		const failingProvider = new ScriptedProvider([{ content: 'unreached' }], { failure })
 		await expect(failingProvider.generate([], new AbortController().signal)).rejects.toBe(failure)
+
+		const entered = Promise.withResolvers<void>()
+		const gate = Promise.withResolvers<void>()
+		const gatedProvider = new ScriptedProvider([{ content: 'released' }], {
+			entered,
+			gate: gate.promise,
+		})
+		const pending = gatedProvider.generate([], new AbortController().signal)
+		await entered.promise
+		expect(gatedProvider.started).toBe(1)
+		gate.resolve()
+		expect((await pending).content).toBe('released')
 	})
 
 	it('creates a permissive fallback authority via createOpenAuthority', () => {
@@ -220,6 +251,50 @@ describe('setup', () => {
 		expect(agent.status).toBe('idle')
 		expect(typeof agent.emitter.on).toBe('function')
 		expect(typeof agent.context.workspaces.workspaces).toBe('function')
+	})
+
+	it('throws synchronously from SyncThrowAgent.generate and exposes real wrapped state', () => {
+		const failure = new Error('sync boom')
+		const agent = new SyncThrowAgent(failure)
+		expect(agent.id).toBe('sync-throw')
+		expect(agent.status).toBe('idle')
+		expect(() => agent.generate()).toThrow(failure)
+	})
+
+	it('gates, counts, and optionally fails close in ClosingGateDriver', async () => {
+		const entered = Promise.withResolvers<void>()
+		const gate = Promise.withResolvers<void>()
+		const driver = new ClosingGateDriver({ entered, gate: gate.promise })
+		const closing = driver.close()
+		await entered.promise
+		expect(driver.closeCalls).toBe(1)
+		gate.resolve()
+		await closing
+
+		const failing = new ClosingGateDriver({ failure: new Error('close boom') })
+		await expect(failing.close()).rejects.toThrow('close boom')
+		expect(failing.closeCalls).toBe(1)
+	})
+
+	it('intercepts reads, writes, and deletes in GatedDefinitionStore while delegating to real storage', async () => {
+		const seed = createTestDefinition('shop')
+		const deleted: string[] = []
+		const store = new GatedDefinitionStore({
+			seed: [seed],
+			onGet: (id, attempt, backing) =>
+				attempt === 1 ? Promise.resolve(undefined) : backing.get(id),
+			onDelete: async (id, _attempt, backing) => {
+				deleted.push(id)
+				await backing.delete(id)
+			},
+		})
+		expect(await store.get('shop')).toBeUndefined()
+		expect(await store.get('shop')).toEqual(seed)
+		expect(store.gets).toBe(2)
+		await store.delete('shop')
+		expect(store.deletes).toBe(1)
+		expect(deleted).toEqual(['shop'])
+		expect(await store.get('shop')).toBeUndefined()
 	})
 
 	it('arms, fires, and cancels deterministic timers via createTestTimer', () => {

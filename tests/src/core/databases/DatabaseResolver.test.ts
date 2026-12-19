@@ -1,10 +1,12 @@
-import type { DatabaseInterface } from '@orkestrel/database'
+import type { DatabaseDefinition, DatabaseInterface } from '@orkestrel/database'
 import { createInMemoryDriver } from '@orkestrel/database'
 import { createInMemoryDefinitionStore, DatabaseResolver, isToolboxError } from '@src/core'
 import {
 	buildDatabaseStoreWithTable,
 	captureToolboxFailure,
 	createTestDatabase,
+	createTestDefinition,
+	GatedDefinitionStore,
 } from '../../../setup.js'
 import { describe, expect, it } from 'vitest'
 
@@ -103,6 +105,219 @@ describe('DatabaseResolver', () => {
 		const text = caught instanceof Error ? caught.message : ''
 		expect(text).toContain('"sqlite"')
 		expect(text).toContain('memory')
+	})
+})
+
+describe('DatabaseResolver — concurrent resolve coalescing and invalidation', () => {
+	it('coalesces concurrent resolve calls to a single store read and driver construction', async () => {
+		const gate = Promise.withResolvers<DatabaseDefinition | undefined>()
+		const entered = Promise.withResolvers<void>()
+		const calls = { driver: 0 }
+		const store = new GatedDefinitionStore({
+			onGet: () => {
+				entered.resolve()
+				return gate.promise
+			},
+		})
+		const resolver = new DatabaseResolver({
+			drivers: {
+				memory: () => {
+					calls.driver += 1
+					return createInMemoryDriver()
+				},
+			},
+			store,
+		})
+
+		const first = resolver.resolve('shop')
+		const second = resolver.resolve('shop')
+		await entered.promise
+		gate.resolve(createTestDefinition('shop'))
+		const [left, right] = await Promise.all([first, second])
+
+		expect(right).toBe(left)
+		expect(store.gets).toBe(1)
+		expect(calls.driver).toBe(1)
+		await left.close()
+	})
+
+	it('prevents resurrection when delete runs while resolve awaits store.get', async () => {
+		const gate = Promise.withResolvers<DatabaseDefinition | undefined>()
+		const entered = Promise.withResolvers<void>()
+		const calls = { driver: 0 }
+		const store = new GatedDefinitionStore({
+			onGet: () => {
+				entered.resolve()
+				return gate.promise
+			},
+		})
+		const resolver = new DatabaseResolver({
+			drivers: {
+				memory: () => {
+					calls.driver += 1
+					return createInMemoryDriver()
+				},
+			},
+			store,
+		})
+
+		const pending = resolver.resolve('shop')
+		await entered.promise
+		resolver.delete('shop')
+		gate.resolve(createTestDefinition('shop'))
+		const caught = await pending.then(
+			() => undefined,
+			(error: unknown) => error,
+		)
+
+		expect(isToolboxError(caught) ? caught.code : undefined).toBe('TOOL')
+		expect(resolver.has('shop')).toBe(false)
+		expect(calls.driver).toBe(0)
+	})
+
+	it('invalidates an earlier resolve across delete and an overlapping replacement resolve', async () => {
+		const firstGate = Promise.withResolvers<DatabaseDefinition | undefined>()
+		const firstEntered = Promise.withResolvers<void>()
+		const secondGate = Promise.withResolvers<DatabaseDefinition | undefined>()
+		const secondEntered = Promise.withResolvers<void>()
+		const calls = { driver: 0 }
+		const store = new GatedDefinitionStore({
+			onGet: (_id, attempt) => {
+				if (attempt === 1) {
+					firstEntered.resolve()
+					return firstGate.promise
+				}
+				secondEntered.resolve()
+				return secondGate.promise
+			},
+		})
+		const resolver = new DatabaseResolver({
+			drivers: {
+				memory: () => {
+					calls.driver += 1
+					return createInMemoryDriver()
+				},
+			},
+			store,
+		})
+
+		const first = resolver.resolve('shop')
+		await firstEntered.promise
+		resolver.delete('shop')
+		const second = resolver.resolve('shop')
+		await secondEntered.promise
+		secondGate.resolve(undefined)
+		firstGate.resolve(createTestDefinition('shop'))
+
+		const [firstError, secondError] = await Promise.all([
+			first.then(
+				() => undefined,
+				(error: unknown) => error,
+			),
+			second.then(
+				() => undefined,
+				(error: unknown) => error,
+			),
+		])
+
+		expect(isToolboxError(firstError) ? firstError.code : undefined).toBe('TOOL')
+		expect(isToolboxError(secondError) ? secondError.code : undefined).toBe('TOOL')
+		expect(resolver.has('shop')).toBe(false)
+		expect(calls.driver).toBe(0)
+	})
+
+	it('returns a handle set while resolve awaits store.get without constructing a duplicate', async () => {
+		const gate = Promise.withResolvers<DatabaseDefinition | undefined>()
+		const entered = Promise.withResolvers<void>()
+		const calls = { driver: 0 }
+		const store = new GatedDefinitionStore({
+			onGet: () => {
+				entered.resolve()
+				return gate.promise
+			},
+		})
+		const replacement = createTestDatabase()
+		const resolver = new DatabaseResolver({
+			drivers: {
+				memory: () => {
+					calls.driver += 1
+					return createInMemoryDriver()
+				},
+			},
+			store,
+		})
+
+		const pending = resolver.resolve('shop')
+		await entered.promise
+		resolver.set('shop', replacement)
+		gate.resolve(createTestDefinition('shop'))
+		const resolved = await pending
+
+		expect(resolved).toBe(replacement)
+		expect(resolver.get('shop')).toBe(replacement)
+		expect(calls.driver).toBe(0)
+		await replacement.close()
+	})
+
+	it('leaves no rejected entry cached when store.get throws synchronously', async () => {
+		const store = new GatedDefinitionStore({
+			onGet: (_id, attempt) => {
+				if (attempt === 1) throw new Error('sync store fault')
+				return Promise.resolve(createTestDefinition('shop'))
+			},
+		})
+		const resolver = new DatabaseResolver({
+			drivers: { memory: createInMemoryDriver },
+			store,
+		})
+
+		const firstError = await resolver.resolve('shop').then(
+			() => undefined,
+			(error: unknown) => error,
+		)
+		expect(firstError instanceof Error ? firstError.message : '').toContain('sync store fault')
+
+		const recovered = await resolver.resolve('shop')
+		expect(recovered.name).toBe('shop')
+		expect(store.gets).toBe(2)
+		await recovered.close()
+	})
+
+	it('rejects coalescing when store.get synchronously invalidates the key before returning', async () => {
+		const firstGate = Promise.withResolvers<DatabaseDefinition | undefined>()
+		const secondGate = Promise.withResolvers<DatabaseDefinition | undefined>()
+		const box: { resolver?: DatabaseResolver } = {}
+		const store = new GatedDefinitionStore({
+			onGet: (_id, attempt) => {
+				if (attempt === 1) {
+					box.resolver?.delete('shop')
+					return firstGate.promise
+				}
+				return secondGate.promise
+			},
+		})
+		const resolver = new DatabaseResolver({
+			drivers: { memory: createInMemoryDriver },
+			store,
+		})
+		box.resolver = resolver
+
+		const first = resolver.resolve('shop')
+		const second = resolver.resolve('shop')
+		expect(store.gets).toBe(2)
+		firstGate.resolve(createTestDefinition('shop'))
+		secondGate.resolve(createTestDefinition('shop'))
+
+		const [firstError, recovered] = await Promise.all([
+			first.then(
+				() => undefined,
+				(error: unknown) => error,
+			),
+			second,
+		])
+		expect(isToolboxError(firstError) ? firstError.code : undefined).toBe('TOOL')
+		expect(recovered.name).toBe('shop')
+		await recovered.close()
 	})
 })
 

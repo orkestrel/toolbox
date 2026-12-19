@@ -1,7 +1,7 @@
 import type { TerminalRoute } from '@src/server'
-import type { Matrix, MatrixCase, StateScenario, StateTransition } from '@orkestrel/test'
+import type { Matrix, MatrixCase, StateScenario, StateTransition, TLACase } from '@orkestrel/test'
 import type { TerminalManagerInterface } from '@orkestrel/terminal'
-import type { SSEStreamInterface } from '@orkestrel/server'
+import type { SSEMessage, SSEStreamInterface } from '@orkestrel/server'
 import type { DistributionStage } from './setupDistribution.js'
 import type { TestTimerInterface } from './setup.js'
 import { createForm } from '@orkestrel/form'
@@ -25,6 +25,103 @@ export const WORKSPACE_ROOT = fileURLToPath(resolveRoot(import.meta))
 
 /** Locates the directory holding tracked Markdown decision and transition matrices. */
 export const MATRICES_DIRECTORY = join(WORKSPACE_ROOT, 'tests', 'fixtures', 'matrices')
+
+/** Locates the directory holding tracked TLA-ts concurrency specifications. */
+export const TLA_DIRECTORY = join(WORKSPACE_ROOT, 'tests', 'fixtures', 'tla')
+
+/** Lists every tracked TLA-ts model check, its source citations, and its pure-deletion controls. */
+export const TLA_CASES: readonly TLACase[] = Object.freeze([
+	Object.freeze({
+		name: 'agentFunctionBinding',
+		subjects: Object.freeze(['src/core/factories.ts']),
+		deadlock: false,
+		states: 64,
+		invariants: Object.freeze([
+			'activeRunKeepsBoundTool',
+			'preAbortedNeverMutatesTool',
+			'noRunnerPreservesUserTool',
+			'syncThrowRestoresTool',
+		]),
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'activeRunKeepsBoundTool',
+				from: "\tif (state.agentStatus === 'running') return\n",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'preAbortedNeverMutatesTool',
+				from: "\tstate.hasRunner = true\n\tif (state.signalAborted) {\n\t\tstate.agentStatus = 'running'\n\t\treturn\n\t}\n",
+				to: '\tstate.hasRunner = true\n',
+			}),
+			Object.freeze({
+				target: 'noRunnerPreservesUserTool',
+				from: "\tif (state.tool === 'user') {\n\t\tstate.agentStatus = 'running'\n\t\treturn\n\t}\n",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'syncThrowRestoresTool',
+				from: '\tstate.tool = state.savedTool\n',
+				to: '',
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'databaseResolverLifecycle',
+		subjects: Object.freeze(['src/core/databases/DatabaseResolver.ts', 'src/core/factories.ts']),
+		deadlock: false,
+		states: 48,
+		invariants: Object.freeze([
+			'evictedBeforeAwait',
+			'destroyedDatabaseNeverResurrects',
+			'noHandleLeakAfterDestroy',
+		]),
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'evictedBeforeAwait',
+				from: "\tstate.destroyHeld = state.cached !== 'none'\n\tstate.cached = 'none'\n",
+				to: "\tstate.destroyHeld = state.cached !== 'none'\n",
+			}),
+			Object.freeze({
+				target: 'destroyedDatabaseNeverResurrects',
+				from: "\tif (state.resolveGen !== state.generation) {\n\t\tstate.resolveState = state.cached !== 'none' ? 'done' : 'rejected'\n\t\treturn\n\t}\n",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'noHandleLeakAfterDestroy',
+				from: "\tif (state.cached === 'h2') {\n\t\tstate.openHandles -= 1\n\t\tstate.cached = 'none'\n\t}\n",
+				to: '',
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'terminalConnectionTeardown',
+		subjects: Object.freeze(['src/server/terminals/TerminalConnection.ts']),
+		deadlock: false,
+		states: 56,
+		invariants: Object.freeze([
+			'noCommentWhenDead',
+			'noOpenTimerWhenDead',
+			'closedReleasesAllResources',
+		]),
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noCommentWhenDead',
+				from: "\tif (state.streamClosed || state.signalAborted) {\n\t\tstate.listeners = false\n\t\tstate.timerArmed = false\n\t\tstate.streamClosed = true\n\t\tstate.phase = 'closed'\n\t\treturn\n\t}\n\tstate.comments += 1",
+				to: '\tstate.comments += 1',
+			}),
+			Object.freeze({
+				target: 'noOpenTimerWhenDead',
+				from: "\tif (state.signalAborted || state.streamClosed) {\n\t\tstate.listeners = false\n\t\tstate.timerArmed = false\n\t\tstate.streamClosed = true\n\t\tstate.phase = 'closed'\n\t\treturn\n\t}\n\tstate.listeners = true",
+				to: '\tstate.listeners = true',
+			}),
+			Object.freeze({
+				target: 'closedReleasesAllResources',
+				from: "\tstate.listeners = false\n\tstate.timerArmed = false\n\tstate.streamClosed = true\n\tstate.tickPhase = 'idle'\n\tstate.phase = 'closed'\n}",
+				to: "\tstate.timerArmed = false\n\tstate.streamClosed = true\n\tstate.tickPhase = 'idle'\n\tstate.phase = 'closed'\n}",
+			}),
+		]),
+	}),
+])
 
 const IDLE_READ: Readonly<{ done: true; value: undefined }> = Object.freeze({
 	done: true,
@@ -50,6 +147,52 @@ export async function readAvailable(response: Response): Promise<string> {
 	}
 	reader.releaseLock()
 	return chunks.join('')
+}
+
+/** Wraps a real SSE stream with write/comment observation and deterministic re-entrant callbacks. */
+export class RecordingSSEStream implements SSEStreamInterface {
+	readonly #backing = createStream()
+	readonly #onWrite: ((message: SSEMessage, stream: SSEStreamInterface) => void) | undefined
+	readonly #onComment: ((text: string, stream: SSEStreamInterface) => void) | undefined
+	readonly writes: string[] = []
+	readonly comments: string[] = []
+
+	constructor(options?: {
+		readonly onWrite?: (message: SSEMessage, stream: SSEStreamInterface) => void
+		readonly onComment?: (text: string, stream: SSEStreamInterface) => void
+	}) {
+		this.#onWrite = options?.onWrite
+		this.#onComment = options?.onComment
+	}
+
+	get response(): Response {
+		return this.#backing.response
+	}
+
+	get closed(): boolean {
+		return this.#backing.closed
+	}
+
+	write(message: SSEMessage): boolean {
+		this.writes.push(message.event ?? '')
+		const capacity = this.#backing.write(message)
+		this.#onWrite?.(message, this.#backing)
+		return capacity
+	}
+
+	comment(text: string): void {
+		this.comments.push(text)
+		this.#backing.comment(text)
+		this.#onComment?.(text, this.#backing)
+	}
+
+	drain(): Promise<void> {
+		return this.#backing.drain()
+	}
+
+	end(): void {
+		this.#backing.end()
+	}
 }
 
 export function findTerminalRoute(

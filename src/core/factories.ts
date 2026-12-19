@@ -47,6 +47,7 @@ import {
 	createContract,
 	defaultOption,
 	describeFaults,
+	INTRINSICS,
 	isArray,
 	isBoolean,
 	isError,
@@ -73,7 +74,7 @@ import {
 import { isTerminalError } from '@orkestrel/terminal'
 import { createForm, FIELD_CONTROLS, isFormError, isFormValues, parseForm } from '@orkestrel/form'
 import { createDatabase, createInMemoryDriver } from '@orkestrel/database'
-import { createWorkflowContract } from '@orkestrel/workflow'
+import { createWorkflowRunner, workflowDefinitionContract } from '@orkestrel/workflow'
 import { InMemoryDefinitionStore } from './stores/InMemoryDefinitionStore.js'
 import { DatabaseDefinitionStore } from './stores/DatabaseDefinitionStore.js'
 import { DatabaseResolver } from './databases/DatabaseResolver.js'
@@ -292,29 +293,51 @@ export function createAgentFunction(
 				})
 			}
 			const nested = extendLineage(current, tag)
-			// Bind the nested workflow tool with this agent appended to the immutable lineage.
+			if (agent.status === 'running') {
+				throw new ToolboxError('TOOL', `agent '${agent.id}' is already running`, {
+					agent: agent.id,
+				})
+			}
 			const runner = options?.runner
-			if (runner !== undefined) {
-				if (agent.status === 'running') {
-					throw new ToolboxError('TOOL', `agent '${agent.id}' is already running`, {
-						agent: agent.id,
-					})
-				}
-				const workflowId = controller.task.phase.workflow.id
-				const wrapped: WorkflowDefinition = { id: workflowId, name: workflowId, phases: [] }
-				agent.context.tools.add(
-					createWorkflowTool(wrapped, runner, {
+			const previous = agent.context.tools.tool(WORKFLOW_TOOL_NAME)
+			const previousBound =
+				previous !== undefined &&
+				INTRINSICS.describe(previous, Symbol.for('@orkestrel/toolbox.boundWorkflowTool'))?.value ===
+					previous
+			const mutated = !controller.signal.aborted && (runner !== undefined || previousBound)
+			if (!controller.signal.aborted) {
+				if (runner !== undefined) {
+					// Bind the nested workflow tool with this agent appended to the immutable lineage.
+					const workflowId = controller.task.phase.workflow.id
+					const wrapped: WorkflowDefinition = { id: workflowId, name: workflowId, phases: [] }
+					const bound = createWorkflowTool(wrapped, runner, {
 						lineage: nested,
 						...(functions === undefined ? {} : { functions }),
 						...(agents === undefined ? {} : { agents }),
-						...(options?.store === undefined ? {} : { store: options.store }),
-					}),
-				)
+						...(options?.storage === undefined ? {} : { storage: options.storage }),
+					})
+					INTRINSICS.define(bound, Symbol.for('@orkestrel/toolbox.boundWorkflowTool'), {
+						value: bound,
+					})
+					agent.context.tools.add(bound)
+				} else if (previousBound) {
+					agent.context.tools.remove(WORKFLOW_TOOL_NAME)
+				}
 			}
 			// Start synchronously with the task's native per-run signal so Agent owns cancellation,
 			// including already-aborted signals and partial-result settlement.
-			const generated = agent.generate({ signal: controller.signal })
-			const result = agentResultToJSON(await generated)
+			const generated = attempt(() => agent.generate({ signal: controller.signal }))
+			if (!generated.success) {
+				if (mutated) {
+					if (previous !== undefined) {
+						agent.context.tools.add(previous)
+					} else {
+						agent.context.tools.remove(WORKFLOW_TOOL_NAME)
+					}
+				}
+				throw generated.error
+			}
+			const result = agentResultToJSON(await generated.value)
 			if (result === undefined) {
 				throw new ToolboxError('TOOL', `agent '${agent.id}' returned a non-JSON result`, {
 					agent: agent.id,
@@ -336,7 +359,7 @@ export function createAgentFunction(
  * Workflow handlers.
  *
  * @param runner - The native runner propagated into contextual agent adapters
- * @param options - Target lineage, opaque functions, raw agents, and native store
+ * @param options - Target lineage, opaque functions, raw agents, and native storage
  * @returns A frozen null-prototype snapshot of the target workflow's callable registry
  *
  * @example
@@ -349,7 +372,8 @@ export function createAgentFunction(
  * 	functions: { publish: async () => 'published' },
  * 	agents: { review: reviewAgent },
  * })
- * await runner.execute(definition, { functions })
+ * const composedRunner = createWorkflowRunner({ functions })
+ * await composedRunner.execute(definition)
  * ```
  */
 export function createWorkflowFunctions(
@@ -390,7 +414,7 @@ export function createWorkflowFunctions(
 			lineage,
 			functions,
 			agents,
-			...(options?.store === undefined ? {} : { store: options.store }),
+			...(options?.storage === undefined ? {} : { storage: options.storage }),
 		})
 		composed[name] = fn
 	}
@@ -412,7 +436,7 @@ export function createWorkflowDraftContract(): ContractInterface<WorkflowDraft> 
  * Wraps a {@link WorkflowDefinition} as an LLM-callable tool — it advertises the flat authoring
  * shape (`{ name?, steps: [{ name }] }`) as its `parameters`, and its handler completes the
  * authored blob, validates it against the strict contract, and runs it through `runner`, forwarding
- * the caller's optional named functions and native checkpoint store.
+ * the caller's optional named functions and native checkpoint storage.
  *
  * @remarks
  * A plain `ToolManagerInterface`-compatible tool (`@orkestrel/tool`), reproducing
@@ -431,7 +455,7 @@ export function createWorkflowDraftContract(): ContractInterface<WorkflowDraft> 
  * unchanged).** A 2B model reliably calls the tool but cannot reliably emit the full nested
  * {@link WorkflowDefinition}, whose every `id` and `name` is required across an all-or-nothing
  * tree. So the tool accepts the authoring forms that follow and converges them on the same strict
- * `createWorkflowContract` gate before running (soundness preserved):
+ * `workflowDefinitionContract` gate before running (soundness preserved):
  * - the flat shape `{ name?, steps: [{ name }] }` — the advertised `parameters` (the simplest
  *   form, {@link import('./helpers.js').expandSteps}'d into one one-task phase per step);
  * - a nested draft with any `id`/`name` omitted — {@link createWorkflowDraftContract}-parsed then
@@ -489,14 +513,14 @@ export function createWorkflowDraftContract(): ContractInterface<WorkflowDraft> 
  * @example
  * ```ts
  * import { createWorkflowTool } from '@src/core'
- * import { createWorkflowRunner, createInMemoryWorkflowStore } from '@orkestrel/workflow'
+ * import { createWorkflowRunner, createInMemoryWorkflowStorage } from '@orkestrel/workflow'
  * import { createToolManager } from '@orkestrel/tool'
  *
  * const runner = createWorkflowRunner()
- * const store = createInMemoryWorkflowStore()
- * const tool = createWorkflowTool(definition, runner, { store })
+ * const storage = createInMemoryWorkflowStorage()
+ * const tool = createWorkflowTool(definition, runner, { storage })
  * const tools = createToolManager()
- * tools.add(tool) // authored runs now use native checkpoints through `store`
+ * tools.add(tool) // authored runs now use native checkpoints through `storage`
  * ```
  */
 export function createWorkflowTool(
@@ -504,7 +528,7 @@ export function createWorkflowTool(
 	runner: WorkflowRunnerInterface,
 	options?: WorkflowToolOptions,
 ): ToolInterface {
-	const strict = createWorkflowContract()
+	const strict = workflowDefinitionContract
 	const draft = createWorkflowDraftContract()
 	const steps: ContractInterface<WorkflowSteps> = createContract(workflowStepsShape)
 	const lineage = normalizeLineage(options?.lineage)
@@ -514,7 +538,7 @@ export function createWorkflowTool(
 	const functions =
 		options?.functions === undefined ? undefined : Object.freeze({ ...options.functions })
 	const agents = options?.agents === undefined ? undefined : Object.freeze({ ...options.agents })
-	const store = options?.store
+	const storage = options?.storage
 	const parameters = schemaToParameters(steps.schema)
 	return createTool({
 		name: WORKFLOW_TOOL_NAME,
@@ -522,7 +546,7 @@ export function createWorkflowTool(
 		summary: WORKFLOW_TOOL_SUMMARY,
 		...(parameters === undefined ? {} : { parameters }),
 		strict: false,
-		async execute(args) {
+		async execute(args, context) {
 			const cloned = attempt(() => cloneJSONRecord(args))
 			if (!cloned.success) {
 				throw new ToolError(
@@ -564,6 +588,8 @@ export function createWorkflowTool(
 					{ workflow: target.id, depth, max: MAX_WORKFLOW_CHAIN },
 				)
 			}
+			const hasComposition =
+				functions !== undefined || agents !== undefined || storage !== undefined
 			const registry =
 				functions === undefined && agents === undefined
 					? undefined
@@ -571,13 +597,23 @@ export function createWorkflowTool(
 							lineage: targetLineage,
 							...(functions === undefined ? {} : { functions }),
 							...(agents === undefined ? {} : { agents }),
-							...(store === undefined ? {} : { store }),
+							...(storage === undefined ? {} : { storage }),
 						})
-			const result = await runner.execute(target, {
+			if (!hasComposition) {
+				const result = await runner.execute(target, { signal: context.signal })
+				return summarizeWorkflow(result)
+			}
+			const nestedRunner = createWorkflowRunner({
 				...(registry === undefined ? {} : { functions: registry }),
-				...(store === undefined ? {} : { store }),
+				...(storage === undefined ? {} : { storage }),
 			})
-			return summarizeWorkflow(result)
+			try {
+				const result = await nestedRunner.execute(target, { signal: context.signal })
+				return summarizeWorkflow(result)
+			} finally {
+				// Avoid clearing `storage.jobs` when a caller-supplied durable storage is attached.
+				if (storage === undefined) await nestedRunner.destroy()
+			}
 		},
 	})
 }
@@ -810,7 +846,7 @@ export function createAgentTool(
 		description: options.description ?? AGENT_TOOL_DESCRIPTION,
 		summary: AGENT_TOOL_SUMMARY,
 		contract: agentToolShape,
-		async execute(args) {
+		async execute(args, context) {
 			const call = requireToolCall(contract, args)
 			if (depth + 1 > AGENT_TOOL_DEPTH) {
 				throw new ToolboxError(
@@ -834,8 +870,8 @@ export function createAgentTool(
 				...(tools === undefined ? {} : { tools }),
 				...(options.authority === undefined ? {} : { authority: options.authority }),
 			})
-			const result = await agent.generate()
-			if (options.store !== undefined) {
+			const result = await agent.generate({ signal: context.signal })
+			if (options.store !== undefined && !context.signal.aborted) {
 				const active = agent.context.conversations.active
 				if (active !== undefined) await options.store.set(active.snapshot())
 			}
@@ -1267,13 +1303,14 @@ export function createDatabaseTool(options: DatabaseToolOptions = {}): ToolInter
 		drivers,
 		...pickDefined({ databases: resolved.databases, generator, store }),
 	})
+	const locks = new Map<string, Promise<void>>()
 
 	return createTool({
 		name: resolved.name,
 		description: resolved.description,
 		summary: DATABASE_TOOL_SUMMARY,
 		contract: databaseToolShape,
-		async execute(args) {
+		async execute(args, context) {
 			const call = requireToolCall(contract, args)
 			if (resolved.readonly === true && DATABASE_TOOL_MUTATIONS.includes(call.operation)) {
 				throw new ToolboxError(
@@ -1283,10 +1320,23 @@ export function createDatabaseTool(options: DatabaseToolOptions = {}): ToolInter
 				)
 			}
 			const read: Readonly<{ signal?: AbortSignal }> | undefined =
-				resolved.timeout === undefined
+				call.operation === 'create' ||
+				call.operation === 'tables' ||
+				call.operation === 'get' ||
+				call.operation === 'destroy'
 					? undefined
-					: { signal: AbortSignal.timeout(resolved.timeout) }
+					: {
+							signal:
+								resolved.timeout === undefined
+									? context.signal
+									: AbortSignal.any([context.signal, AbortSignal.timeout(resolved.timeout)]),
+						}
+			const serialized = call.operation === 'create' || call.operation === 'destroy'
+			const previousLock = serialized ? locks.get(call.id) : undefined
+			const currentLock = serialized ? Promise.withResolvers<void>() : undefined
+			if (currentLock !== undefined) locks.set(call.id, currentLock.promise)
 			try {
+				if (previousLock !== undefined) await previousLock
 				switch (call.operation) {
 					case 'create': {
 						if (
@@ -1329,7 +1379,14 @@ export function createDatabaseTool(options: DatabaseToolOptions = {}): ToolInter
 							...(indexes === undefined ? {} : { indexes }),
 							...(version === undefined ? {} : { version }),
 						}
-						if (store !== undefined) await store.set(definition)
+						if (store !== undefined) {
+							try {
+								await store.set(definition)
+							} catch (error) {
+								await handle.close().catch(() => undefined)
+								throw error
+							}
+						}
 						resolver.set(call.id, handle)
 						return { id: call.id, tables: Object.keys(tables) }
 					}
@@ -1409,16 +1466,29 @@ export function createDatabaseTool(options: DatabaseToolOptions = {}): ToolInter
 					}
 					case 'destroy': {
 						const cached = resolver.get(call.id)
-						const persisted =
-							store !== undefined && cached === undefined
-								? (await store.get(call.id)) !== undefined
-								: false
-						if (cached !== undefined) {
-							await cached.close()
+						resolver.delete(call.id)
+						try {
+							const persisted =
+								store !== undefined && cached === undefined
+									? (await store.get(call.id)) !== undefined
+									: false
+							if (store !== undefined) {
+								try {
+									await store.delete(call.id)
+								} catch (error) {
+									if (cached !== undefined) await cached.close().catch(() => undefined)
+									throw error
+								}
+							}
+							if (cached !== undefined) await cached.close()
+							return { id: call.id, destroyed: cached !== undefined || persisted }
+						} finally {
+							const straggler = resolver.get(call.id)
 							resolver.delete(call.id)
+							if (straggler !== undefined && straggler !== cached) {
+								await straggler.close().catch(() => undefined)
+							}
 						}
-						if (store !== undefined) await store.delete(call.id)
-						return { id: call.id, destroyed: cached !== undefined || persisted }
 					}
 				}
 			} catch (error) {
@@ -1435,6 +1505,11 @@ export function createDatabaseTool(options: DatabaseToolOptions = {}): ToolInter
 						...('table' in call ? { table: call.table } : {}),
 					},
 				)
+			} finally {
+				if (currentLock !== undefined) {
+					if (locks.get(call.id) === currentLock.promise) locks.delete(call.id)
+					currentLock.resolve()
+				}
 			}
 		},
 	})
@@ -1507,7 +1582,7 @@ export function createRelationTool(options: RelationToolOptions): ToolInterface 
 		description: options.description ?? RELATION_TOOL_DESCRIPTION,
 		summary: RELATION_TOOL_SUMMARY,
 		contract: relationToolShape,
-		async execute(args) {
+		async execute(args, context) {
 			const call = requireToolCall(contract, args)
 			try {
 				const manager = resolveRelationManager(options.managers, call.manager)
@@ -1516,16 +1591,17 @@ export function createRelationTool(options: RelationToolOptions): ToolInterface 
 					case 'load': {
 						const include = expandInclude(call.include, depth)
 						if (isString(call.key) || isNumber(call.key)) {
-							const row = await model.load(call.key, include)
+							const row = await model.load(call.key, include, { signal: context.signal })
 							return { row: row ?? null }
 						}
-						const rows = await model.load(call.key, include)
+						const rows = await model.load(call.key, include, { signal: context.signal })
 						return { rows: rows.map((row) => row ?? null) }
 					}
 					case 'find': {
 						const include = expandInclude(call.include, depth)
 						const effective = resolveLimit(call.limit, cap)
 						const rows = await model.find(include, {
+							signal: context.signal,
 							limit: effective + 1,
 							...(call.offset === undefined ? {} : { offset: call.offset }),
 							...(call.sort === undefined ? {} : { sort: call.sort }),
@@ -1536,16 +1612,16 @@ export function createRelationTool(options: RelationToolOptions): ToolInterface 
 						return { rows: sliced, count: sliced.length, truncated, limit: effective }
 					}
 					case 'link': {
-						await model.link(call.key, call.relation, call.target)
+						await model.link(call.key, call.relation, call.target, { signal: context.signal })
 						return { linked: true }
 					}
 					case 'unlink': {
-						await model.unlink(call.key, call.relation, call.target)
+						await model.unlink(call.key, call.relation, call.target, { signal: context.signal })
 						return { unlinked: true }
 					}
 					case 'links': {
 						const effective = resolveLimit(undefined, cap)
-						const keys = await model.links(call.key, call.relation)
+						const keys = await model.links(call.key, call.relation, { signal: context.signal })
 						const truncated = keys.length > effective
 						const sliced = keys.slice(0, effective)
 						return { keys: sliced, count: sliced.length, truncated, limit: effective }

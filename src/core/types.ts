@@ -8,7 +8,7 @@ import type {
 	WorkflowFunction,
 	WorkflowRegistry,
 	WorkflowRunnerInterface,
-	WorkflowStoreInterface,
+	WorkflowStorage,
 } from '@orkestrel/workflow'
 import type {
 	Condition,
@@ -58,7 +58,7 @@ export interface TaskDraft {
 	readonly behavior?: string
 	/** Holds the extra attempts after the first on failure (a non-negative integer); persisted with the workflow. */
 	readonly retries?: number
-	/** Holds the per-attempt deadline in milliseconds (`1..MAX_TIMER_MS`); persisted with the workflow, and omitted for no deadline. */
+	/** Holds the per-attempt deadline in milliseconds (`1..2_147_483_647`, matching `@orkestrel/timeout` `MAX_TIMEOUT_MS`); persisted with the workflow, and omitted for no deadline. */
 	readonly timeout?: number
 }
 
@@ -130,7 +130,7 @@ export interface WorkflowToolResult {
 	readonly status: LifecycleStatus
 	/** Holds the tally of settled task results. */
 	readonly count: number
-	/** Reports whether the native runner stored its final state; omitted when no store was supplied. */
+	/** Reports whether the native runner stored its final state; omitted when no storage was supplied. */
 	readonly durable?: boolean
 	/** Holds the native runner's first persistence failure; omitted when none occurred. */
 	readonly fault?: WorkflowFault
@@ -166,14 +166,14 @@ export type AgentFunction = WorkflowFunction & {
  * - `lineage` — the immutable alternating workflow/agent chain for this adapter's workflow.
  * - `functions` — opaque host-owned leaf functions propagated unchanged.
  * - `agents` — raw live agents Toolbox contextually adapts for each target workflow.
- * - `store` — the native runner checkpoint store propagated through nested runs.
+ * - `storage` — the native runner checkpoint storage propagated through nested runs.
  */
 export interface AgentFunctionOptions {
 	readonly runner?: WorkflowRunnerInterface
 	readonly lineage?: WorkflowLineage
 	readonly functions?: WorkflowRegistry
 	readonly agents?: WorkflowAgents
-	readonly store?: WorkflowStoreInterface
+	readonly storage?: WorkflowStorage
 }
 
 /**
@@ -185,14 +185,14 @@ export interface AgentFunctionOptions {
  * A top-level workflow tool uses an empty lineage and establishes its authored target as depth
  * zero. A tool bound onto an agent carries a lineage ending in that agent; the target workflow is
  * appended at invocation. `functions` remains strictly opaque host behavior. `agents` is the raw
- * live registry Toolbox uses to mint target-specific {@link AgentFunction}s. `store` is forwarded
+ * live registry Toolbox uses to mint target-specific {@link AgentFunction}s. `storage` is forwarded
  * to the native runner, which owns checkpoints and reports final durability/fault state.
  */
 export interface WorkflowToolOptions {
 	readonly lineage?: WorkflowLineage
 	readonly functions?: WorkflowRegistry
 	readonly agents?: WorkflowAgents
-	readonly store?: WorkflowStoreInterface
+	readonly storage?: WorkflowStorage
 }
 
 /**
@@ -210,7 +210,7 @@ export interface WorkflowToolOptions {
  *   `@orkestrel/workspace`'s `createWorkspaceManager`) — used only when `manager` is omitted.
  *   The store only backs the manager's own `open` / `save` operations: the tool's edits are
  *   not auto-persisted — durability requires an explicit caller `save` on the manager
- *   (unlike the workflow tool's `store`, which is forwarded into native run-wide checkpoints).
+ *   (unlike the workflow tool's `storage`, which is forwarded into native run-wide checkpoints).
  * - `name` / `description` — advertised tool overrides; default to
  *   {@link import('./constants.js').WORKSPACE_TOOL_NAME} / {@link import('./constants.js').WORKSPACE_TOOL_DESCRIPTION}.
  */
